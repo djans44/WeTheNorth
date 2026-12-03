@@ -95,9 +95,13 @@
         <p class="setup-head">
           <b>Draft</b>
           <span class="pill">Not visible to the league</span>
+          {# league_hour, not strftime. These are timestamptz and strftime
+             prints the UTC hour -- a draft written at 2:17 in the afternoon
+             read "19:17", which is nobody's afternoon. The keeper windows
+             learned this; the summaries page had not. #}
           <span class="tm">{{ draft.model }}
-            {%- if draft.generated_at %} &middot; {{ draft.generated_at.day }}
-            {{ draft.generated_at.strftime("%b, %H:%M") }}{% endif %}</span>
+            {%- if draft.generated_at %} &middot;
+            {{ draft.generated_at|league_hour }}{% endif %}</span>
         </p>
         <div class="summary">
           {% for para in draft.body.split("\n\n") if para.strip() %}
@@ -117,8 +121,8 @@
             <span class="pill">Published, but on no page</span>
           {% endif %}
           <span class="tm">{{ published.model }}
-            {%- if published.published_at %} &middot; {{ published.published_at.day }}
-            {{ published.published_at.strftime("%b, %H:%M") }}{% endif %}</span>
+            {%- if published.published_at %} &middot;
+            {{ published.published_at|league_hour }}{% endif %}</span>
         </p>
         <div class="summary">
           {% for para in published.body.split("\n\n") if para.strip() %}

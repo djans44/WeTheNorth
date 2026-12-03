@@ -195,7 +195,7 @@
             {{ "Published" if account.state == "published" else "Draft" }}</span>
           <span class="tm">{{ account.row.model }}
             {%- set when = account.row.published_at or account.row.generated_at %}
-            {%- if when %} &middot; {{ when.day }} {{ when.strftime("%b, %H:%M") }}{% endif %}</span>
+            {%- if when %} &middot; {{ when|league_hour }}{% endif %}</span>
         </p>
         <div class="summary">
           {% for para in account.row.body.split("\n\n") if para.strip() %}
