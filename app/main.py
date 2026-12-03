@@ -8882,6 +8882,24 @@ def _choose_doubles(ids, hist, rng, tries=4000):
     return best[1] if best else None
 
 
+def _greedy_matching(ids, pool, rng):
+    """As many disjoint pairs from `pool` as will fit, not necessarily all.
+
+    _one_matching insists on covering everybody, which is right for a week
+    drawn from one pool and wrong for a week that takes what it can from the
+    doubled pairs and fills the rest from elsewhere.
+    """
+    avail = [p for p, c in pool.items() if c > 0]
+    rng.shuffle(avail)
+    out, used = [], set()
+    for a, b in avail:
+        if a not in used and b not in used:
+            out.append(_pk(a, b))
+            used.add(a)
+            used.add(b)
+    return out
+
+
 def _one_matching(ids, pool, rng):
     adj = _collections.defaultdict(list)
     for p, c in pool.items():
@@ -8910,73 +8928,188 @@ def _one_matching(ids, pool, rng):
 
 
 def generate_schedule(ids, hist, rival_pairs, seed, weeks=14, rival_week=10,
-                      min_gap=2):
-    """Weeks 1-11 a full round robin with rivalry week pinned, 12-14 the
-    rematches, and no pair meeting within `min_gap` weeks.
+                      min_gap=4):
+    """Fourteen weeks, built so that a rematch is never close behind.
 
-    The ids are sorted first, so the same seed gives the same schedule
-    whatever order the caller read them in. It did not, and that mattered:
-    the page previewed a schedule from owners ordered by username and the
-    save regenerated it from a query with no order by at all. The two happen
-    to agree today. Shuffling the ids and keeping the seed produces a
-    different schedule every time, so the agreement was luck and the day it
-    broke would have saved a schedule nobody had seen.
+    The old version scattered the doubled pairs anywhere across the round
+    robin and then checked afterwards that no pair met within min_gap weeks,
+    retrying until one stuck. It worked for a gap of two and could not reach
+    five at all -- eight hundred attempts, every one refused. 2026 came out
+    with Curtis meeting David in weeks 11 and 13, and Niall meeting Tom in
+    the same two: played, a week off, played again.
+
+    So the rematches are placed rather than searched for. The three weeks of
+    rematches at the end are decided first and their pairings are played
+    again at the start of the season, which puts nine to thirteen weeks
+    between the two meetings instead of hoping for four:
+
+        weeks 1-3     the doubled pairs, first meeting
+        weeks 4-9, 11 the pairs that meet once
+        week 10       the rivalries, every one of them
+        weeks 12-14   the doubled pairs again
+
+    A rival pair that is also doubled is the exception, and it is a real one:
+    the rivalry is pinned to week 10, so that *is* their first meeting and
+    they cannot also open the season against each other. Their second falls
+    in week 14, the furthest away the season has -- a gap of four. Rivals get
+    doubled more often than you would guess, because the rivalry weighting
+    and the doubling weighting are both drawn to a pair who matter to each
+    other and rarely meet: across two hundred draws Tulio and Joey were
+    doubled every single time.
+
+    Each rival pair taken out of weeks 1-3 leaves a slot there, filled by a
+    pair who meet once. The counts still land exactly: 18 doubled pairs and
+    48 single ones is 84 games, which is fourteen weeks of six.
     """
     ids = sorted(ids)
     rng = _random.Random(seed)
-    doubles = _choose_doubles(ids, hist, rng)
-    if not doubles:
-        return None, "Could not build the doubled-opponent set."
-
     rp = [_pk(a, b) for a, b in rival_pairs]
-    single = [_pk(a, b) for a, b in _itertools.combinations(ids, 2)]
+    rivals = set(rp)
+    # Doubled pairs who are also rivals: week 10 and week 14, and out of the
+    # opening weeks entirely.
     rr = len(ids) - 1
+    # The rematch weeks, and the same number of weeks at the front for their
+    # first meetings. Derived from each other rather than counted twice: the
+    # first attempt worked one out from the squad size and got four where
+    # there were three to mirror.
+    closing = list(range(rr + 1, weeks + 1))             # weeks 12..14
+    opening = list(range(1, len(closing) + 1))           # weeks 1..3
 
-    for _ in range(800):
-        pool = _collections.Counter(single)
-        for p in rp:
-            if pool[p] <= 0:
-                return None, "Rivalry pairings are not valid matchups."
-            pool[p] -= 1
+    # Which opponents a manager plays twice is drawn inside the loop, not
+    # once outside it. Some draws cannot be scheduled at all -- a set with a
+    # single doubled rivalry is much harder to place than one with two, and
+    # every seed that produced one failed, a third of them, with all four
+    # hundred attempts beating against the same impossible set. Re-drawing
+    # rescued every one of them on the first alternative tried.
+    # Two loops, and both are needed. Which opponents a manager plays
+    # twice is drawn in the outer one: some draws cannot be scheduled at
+    # all -- a set with a single doubled rivalry is far harder to place
+    # than one with two -- and every seed that produced one failed with
+    # all four hundred attempts beating against the same impossible set.
+    #
+    # Drawing a fresh set every attempt is not the fix either, and that
+    # was tried: it gives each set a single go, and the construction is
+    # random enough to fail a workable set. Ten sets, forty goes each.
+    for _ in range(10):
+        doubles = _choose_doubles(ids, hist, rng, tries=400)
+        if not doubles:
+            continue
+        doubleset = set(doubles)
+        late = [p for p in doubles if p in rivals]
+        free = [p for p in doubles if p not in rivals]
+        if len(late) > len(ids) // 2:
+            continue
 
-        out = {rival_week: list(rp)}
-        fail = False
-        for w in range(1, rr + 1):
-            if w == rival_week:
+        single = _collections.Counter(
+            _pk(a, b) for a, b in _itertools.combinations(ids, 2))
+        for p in doubles:
+            single[p] -= 1      # a doubled pair's second meeting is not a single
+        if any(single[p] < 0 for p in rp):
+            return None, "Rivalry pairings are not valid matchups."
+
+
+        for _ in range(40):
+            # The closing weeks first, because everything else is arranged around
+            # them. The rival rematches are pinned to the last of them.
+            tail = {w: [] for w in closing}
+            tail[closing[-1]] = list(late)
+            pool = _collections.Counter(free)
+            ok = True
+            for w in closing:
+                need = len(ids) // 2 - len(tail[w])
+                if need:
+                    taken = {x for p in tail[w] for x in p}
+                    rest = [i for i in ids if i not in taken]
+                    m = _one_matching(rest, pool, rng)
+                    if m is None or len(m) != need:
+                        ok = False
+                        break
+                    tail[w] += m
+                    for p in m:
+                        pool[p] -= 1
+            if not ok or sum(pool.values()):
                 continue
-            m = _one_matching(ids, pool, rng)
-            if m is None:
-                fail = True
-                break
-            out[w] = m
-            for p in m:
-                pool[p] -= 1
-        if fail or sum(pool.values()):
-            continue
 
-        dpool = _collections.Counter(doubles)
-        ok = True
-        for w in range(rr + 1, weeks + 1):
-            m = _one_matching(ids, dpool, rng)
-            if m is None:
-                ok = False
-                break
-            out[w] = m
-            for p in m:
-                dpool[p] -= 1
-        if not ok or sum(dpool.values()):
-            continue
+            # The same doubled pairs open the season, but not in the same
+            # arrangement. Copying each closing week verbatim looks tidy and does
+            # not work: a doubled rival is pinned to weeks ten and fourteen, so
+            # it drops out of the copy, and the two managers it frees are each
+            # other's opponent -- a doubled pair, who cannot be paired again, and
+            # there is no other way to pair exactly two people. Every seed that
+            # doubled exactly one rival failed on that, which was a third of
+            # them. Two doubled rivals frees four managers and three ways to pair
+            # them, which is why those seeds worked and hid it.
+            #
+            # So the opening weeks take the doubled pairs greedily and fill the
+            # gaps with pairs who meet once. The rematch gap is nine to thirteen
+            # weeks rather than a flat eleven, and the season no longer opens
+            # with a verbatim rehearsal of its last three weeks.
+            out = dict(tail)
+            spare = _collections.Counter(single)
+            open_pool = _collections.Counter(free)
+            head = {}
+            for w in opening:
+                got = _greedy_matching(ids, open_pool, rng)
+                for p in got:
+                    open_pool[p] -= 1
+                taken = {x for p in got for x in p}
+                rest = [i2 for i2 in ids if i2 not in taken]
+                if rest:
+                    m = _one_matching(rest, spare, rng)
+                    if m is None:
+                        got = None
+                    else:
+                        got = got + m
+                        for p in m:
+                            spare[p] -= 1
+                if got is None:
+                    break
+                head[w] = got
+            # Every doubled pair has to have had its first meeting by now.
+            if len(head) != len(opening) or sum(open_pool.values()):
+                continue
+            out.update(head)
 
-        when = _collections.defaultdict(list)
-        for w, ms in out.items():
-            for p in ms:
-                when[p].append(w)
-        if all(len(ws) < 2 or (max(ws) - min(ws)) >= min_gap
-               for ws in when.values()):
-            return out, None
+            # Week ten is the rivalries, and the rest of the single meetings fill
+            # what is left between.
+            out[rival_week] = list(rp)
+            for p in rp:
+                # Only the rivals who meet once. A doubled rival's two games are
+                # already spoken for -- week ten here and week fourteen above --
+                # and taking one from the single pool as well drove it negative,
+                # which rejected every attempt a rival happened to be doubled in.
+                # Rivals are doubled in most draws, so that was nearly all of them.
+                if p not in doubleset:
+                    spare[p] -= 1
+            if any(v < 0 for v in spare.values()):
+                continue
 
-    return None, ("Could not fit a schedule with no back-to-back rematches. "
-                  "Generate again.")
+            middle = [w for w in range(1, rr + 1)
+                      if w not in out and w != rival_week]
+            fail = False
+            for w in middle:
+                m = _one_matching(ids, spare, rng)
+                if m is None:
+                    fail = True
+                    break
+                out[w] = m
+                for p in m:
+                    spare[p] -= 1
+            if fail or sum(spare.values()):
+                continue
+
+            when = _collections.defaultdict(list)
+            for w, ms in out.items():
+                for p in ms:
+                    when[p].append(w)
+            if all(len(ws) < 2 or (max(ws) - min(ws)) >= min_gap
+                   for ws in when.values()):
+                return out, None
+
+    if not _choose_doubles(ids, hist, rng, tries=400):
+        return None, "Could not build the doubled-opponent set."
+    return None, ("Could not fit a schedule with the rematches far enough "
+                  "apart. Generate again.")
 
 
 @app.get("/admin/schedule", response_class=HTMLResponse)
