@@ -123,6 +123,13 @@ app = FastAPI()
 @app.middleware("http")
 async def require_login(request: Request, call_next):
     path = request.url.path
+    # Every request is a tick of the retry clock -- the sign-in page and
+    # /health included, since those are reached without a session and are
+    # still somebody arriving. Not static files, which are a dozen per page
+    # and say nothing about anyone being here, and not the task endpoint,
+    # which asks for the same work itself.
+    if not path.startswith("/static") and path != "/tasks/summaries":
+        sweep_due_summaries()
     if path in PUBLIC_PATHS or path.startswith("/static"):
         return await call_next(request)
     if not request.session.get("owner_id"):
@@ -7840,6 +7847,58 @@ def run_due_summaries():
     return [{"season": j["season_year"], "week": j["week"],
              "attempt": j["attempts"]}
             for j in due if run_summary_job(j["season_year"], j["week"])]
+
+
+# How often traffic is allowed to go looking for a due account. The ladder it
+# serves is hourly, so a minute is far finer than it needs and costs one
+# indexed update during a browsing session -- and nothing at all when nobody
+# is on the site, which is the point.
+SWEEP_EVERY = 60
+_last_sweep = {"at": 0.0}
+_sweep_lock = threading.Lock()
+
+
+def sweep_due_summaries():
+    """Let a page request drive the retry clock.
+
+    The GitHub Action was meant to be the clock and is not one. It asks for a
+    run every five minutes and GitHub delivers about one a day: across the
+    newest hundred runs, one every 427 minutes, every one of them succeeding.
+    Scheduled workflows are deprioritised and a high-frequency cron on a free
+    runner is throttled hardest. The effect is visible in the attempt record
+    -- on 29 September the ladder fired hourly and the account landed; on 2
+    December a retry fell due at 10:49 and nothing ran for nineteen hours.
+
+    Twelve managers reading the site are a better clock than that. Any
+    request now looks for work, which was the first idea and was dismissed
+    for the wrong reason: "nothing runs if nobody visits" is true, and still
+    leaves this firing more often than the scheduler does.
+
+    Off the request thread, so a page never waits on it, and behind a lock so
+    a burst of requests makes one sweep rather than twenty. Failure here is
+    silent on purpose: a reader asking for the standings must never see a
+    page break because a recap could not be retried.
+    """
+    def run():
+        try:
+            started = run_due_summaries()
+            if started:
+                log.info("traffic sweep started %d: %s", len(started), started)
+        except Exception:
+            log.exception("traffic sweep failed")
+
+    # The whole of it, not only the thread. Every request passes through here,
+    # so anything that can raise takes the site down with it -- and the one
+    # thing this must never do is break a page.
+    try:
+        now = time.time()
+        with _sweep_lock:
+            if now - _last_sweep["at"] < SWEEP_EVERY:
+                return
+            _last_sweep["at"] = now
+        threading.Thread(target=run, name="summary-sweep", daemon=True).start()
+    except Exception:
+        log.exception("could not start the traffic sweep")
 
 
 # What can be written, in the order the page offers it. The label is what an
