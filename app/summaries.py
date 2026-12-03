@@ -31,9 +31,31 @@ log = logging.getLogger("uvicorn.error")
 # "no longer available to new users". It is still listed by the models
 # endpoint, so being listed is not the same as being usable, and the only
 # way to find out is to send something.
-MODEL = "gemini-3.6-flash"
+#
+# 3.6-flash held this slot from September to December and stopped being
+# dependable. Weeks 10, 11 and 12 all failed on first attempt, and on 3
+# December it failed five times running -- three of those with no reply at
+# all rather than a refusal. That is not this league's bad luck: the Gemini
+# forums carry a sustained 37% 503 rate on 3.6-flash over thirty days on a
+# *paid* tier, and reports of Flash latency and timeouts dated the 30th of
+# November and the 1st of December, which is exactly the fortnight weeks
+# eleven and twelve were being written in.
+#
+# Tested side by side on this league's own key, the afternoon of the switch:
+# 3.6-flash gave 503 in 32s, then two timeouts; 4-hydrogen gave 503 in 1.6s,
+# a timeout, then a reply in 11 seconds -- the only successful call of the
+# day. Three samples is not a study, and it is the only positive evidence
+# there was.
+MODEL = "gemini-4-hydrogen"
 ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent"
-TIMEOUT = 45
+
+# Forty-five was too tight and the retry ladder hid it. Of nine accounts that
+# were written this season, three took 73, 91 and 98 seconds -- longer than a
+# single 45-second call can be, which means each was a call cut off at the
+# limit and a second one that landed. The reply was coming; we stopped
+# listening. Ninety gives it room without letting a dead call hang for the
+# best part of four minutes across two attempts.
+TIMEOUT = 90
 
 # The house voice, shared by every prompt so they cannot drift apart.
 #

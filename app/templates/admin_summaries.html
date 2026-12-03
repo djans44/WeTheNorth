@@ -170,8 +170,13 @@
 
     </div>
 
-    <p class="note">{% if blocked %}{{ blocked }}{% else %}Written by
-      {{ model }}, and takes around half a minute. Nothing reaches the season
+    {# "Written by" named the model configured now, sitting under a draft that
+       may have been written by a different one -- which is exactly what
+       happened the day the model changed: a hydrogen draft above a line
+       crediting 3.6-flash. Each draft carries its own model beside its date;
+       this line is about the next one. #}
+    <p class="note">{% if blocked %}{{ blocked }}{% else %}Generating one uses
+      {{ model }} and takes around half a minute. Nothing reaches the season
       page until it is published.{% endif %}</p>
   </section>
 

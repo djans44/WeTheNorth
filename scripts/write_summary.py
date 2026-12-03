@@ -5,10 +5,11 @@
     python scripts/write_summary.py --season 2023 --kind preview --file body.txt --publish
 
 The summaries table records which model wrote each row, and these rows say
-`claude-opus-5` for the same reason the generated ones say `gemini-3.6-flash`:
-the record of who wrote a thing is worth more than a tidy single value, and
-the point of writing the 2022-2025 backlog by hand is to have something to
-measure the generated ones against.
+`claude-opus-5` for the same reason the generated ones name whichever model
+was pinned at the time: the record of who wrote a thing is worth more than a
+tidy single value, and the point of writing the 2022-2025 backlog by hand is
+to have something to measure the generated ones against. The archive already
+carries three names and will carry more.
 
 Unpublished unless --publish is passed. Nothing reaches the season page until
 it is published, and that stays true for these.
