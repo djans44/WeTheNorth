@@ -1,18 +1,21 @@
-# The clock for the week's account.
-#
-# Render's free tier has no scheduler, so this is it. It posts to
-# /tasks/summaries, which starts whatever week is due a retry and does
+# The overnight path for the week's account, and no longer the clock. It posts
+# to /tasks/summaries, which starts whatever week is due a retry and does
 # nothing at all the rest of the time -- which is almost always.
 #
-# Five minutes is GitHub's floor and the schedule is best-effort: a run can
-# land ten or fifteen minutes late when Actions is busy, and one can be
-# skipped outright. That is fine here. The retry ladder in app/main.py is
-# "no earlier than", not "at", and a late ping only means a late attempt.
+# This asked for a run every five minutes for two months and GitHub delivered
+# about one a day: across a hundred runs, one every 427 minutes, every one of
+# them succeeding. The schedule is not best-effort so much as mostly ignored,
+# and a high-frequency cron on a free runner is throttled hardest -- asking
+# for 288 runs a day is part of why so few arrive. Thirty minutes asks for 48
+# and should keep a larger share of them.
+#
+# Page traffic is the real clock now; see sweep_due_summaries in app/main.py.
+# This exists for the hours when nobody is on the site.
 name: Week summaries
 
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "*/30 * * * *"
   # So it can be prodded by hand without waiting for the next slot.
   workflow_dispatch:
 
