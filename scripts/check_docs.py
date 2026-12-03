@@ -21,6 +21,13 @@ What it checks:
   * every table in the database is named somewhere -- skipped, with a note,
     when there is no DATABASE_URL to ask.
 
+A document that says **Not built.** near the top is a specification rather
+than a description, and is skipped and counted. Naming a route that does not
+exist yet is what a spec is for, and checking it against what is here would
+make the one kind of document meant to run ahead of the code the one kind
+that cannot. Counted rather than ignored, so a spec that has since been built
+does not sit unchecked for ever.
+
 What it deliberately does not check: whether the prose is *true*. A row
 saying `import_adp_text.py` loads ADP passes here whether or not a page has
 since replaced it. That kind of staleness needs a person, and the Instead
@@ -48,6 +55,11 @@ ALLOWED = {
     # that plan called for was never created, an admin page took its place.
     "scripts/write_summaries.py",
 }
+
+# A document describing work not yet done, said in its own opening lines --
+# so the file declares its own status rather than this script keeping a list
+# of which ones to excuse.
+UNBUILT = re.compile(r"\*\*Not built[.,]?\*\*", re.I)
 
 # A path in backticks: a file the docs point at.
 FILE_REF = re.compile(r"`((?:scripts|app|sql)/[A-Za-z0-9_./-]+)`")
@@ -84,9 +96,16 @@ def resolves(ref, routes):
 def main():
     routes = app_routes()
     problems = []
+    specs = []
 
     for doc in DOCS:
-        for n, line in enumerate(io.open(doc, encoding="utf-8").read().splitlines(), 1):
+        text = io.open(doc, encoding="utf-8").read()
+        # The marker has to be near the top, where a reader meets it. The same
+        # words further down are as likely to be about something else.
+        if UNBUILT.search("\n".join(text.splitlines()[:12])):
+            specs.append(doc.replace("\\", "/"))
+            continue
+        for n, line in enumerate(text.splitlines(), 1):
             where = "%s:%d" % (doc.replace("\\", "/"), n)
             for ref in FILE_REF.findall(line):
                 if ref not in ALLOWED and not os.path.exists(ref):
@@ -116,6 +135,8 @@ def main():
     print("%d docs, %d routes%s"
           % (len(DOCS), len(routes),
              "" if missing_tables is not None else ", database not checked"))
+    for doc in specs:
+        print("  %s says Not built, so it was read as a spec and skipped" % doc)
     if not problems:
         print("Everything the docs name is there, and everything there is named.")
         return 0
