@@ -90,7 +90,7 @@ STATIC_DIR = pathlib.Path("app/static")
 # no session to have, and it checks a shared secret of its own instead. It is
 # listed here because the middleware below only knows about sessions, and
 # without it the pinger is redirected to the front door forever.
-PUBLIC_PATHS = {"/", "/login", "/logout", "/health", "/preview",
+PUBLIC_PATHS = {"/", "/login", "/logout", "/health", "/awake", "/preview",
                 "/tasks/summaries"}
 
 # Sixteen swatches for thirteen owners. Every one is dark enough that
@@ -5081,6 +5081,22 @@ async def admin_crests_revoke(request: Request):
         url=f"/admin/crests?season={season}&msg=" +
             quote("Taken back." if gone else "Nothing to take back."),
         status_code=303)
+
+
+@app.get("/awake")
+def awake():
+    """Alive, and nothing more. What a keep-warm ping should ask for.
+
+    /health answers a different question -- it checks the database, which is
+    the right thing for a health check and the wrong thing for a heartbeat.
+    Neon suspends when idle too, so a cold ping was paying for Render's
+    container start *and* a Neon resume before it got an answer, inside a
+    pinger's thirty-second patience. This returns as soon as the app is up.
+
+    The sweep still runs: the middleware ticks the retry clock before it
+    decides anything about this path, so a heartbeat still drives the ladder.
+    """
+    return {"awake": True}
 
 
 @app.get("/health")
