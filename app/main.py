@@ -7845,11 +7845,16 @@ def queue_week_summary(season, week, force=False, source="scores"):
             stop_writing(season, week)
 
 
-def run_due_summaries():
+def run_due_summaries(source="schedule"):
     """Start every account that is due. What the pinger calls.
 
     Returns what it started rather than a count, because the one thing worth
     seeing in a task log is which week it was.
+
+    The caller names itself, because two clocks reach this and they are worth
+    telling apart in the attempt record -- see migration 063. The default is
+    the old undifferentiated value, so a caller that says nothing is recorded
+    as exactly what it is: a clock that did not identify itself.
     """
     if not summaries.available():
         return []
@@ -7862,7 +7867,8 @@ def run_due_summaries():
         due = claim_summary_jobs(conn)
     return [{"season": j["season_year"], "week": j["week"],
              "attempt": j["attempts"]}
-            for j in due if run_summary_job(j["season_year"], j["week"])]
+            for j in due
+            if run_summary_job(j["season_year"], j["week"], source)]
 
 
 # How often traffic is allowed to go looking for a due account. The ladder it
@@ -7897,7 +7903,7 @@ def sweep_due_summaries():
     """
     def run():
         try:
-            started = run_due_summaries()
+            started = run_due_summaries("traffic")
             if started:
                 log.info("traffic sweep started %d: %s", len(started), started)
         except Exception:
@@ -7915,6 +7921,84 @@ def sweep_due_summaries():
         threading.Thread(target=run, name="summary-sweep", daemon=True).start()
     except Exception:
         log.exception("could not start the traffic sweep")
+
+
+# How long the clock waits when there is nothing to wait for, and when there
+# is. Both are generous: the ladder it serves retries after ten minutes and
+# then hourly, so a minute of slack either side of a due time is invisible,
+# and the cost of looking is one indexed read of a table with two dozen rows.
+CLOCK_IDLE = 600
+CLOCK_BUSY = 60
+
+
+def next_summary_due(conn):
+    """When the ladder next wants attention, or None if it does not."""
+    rows = query(conn, """
+        select min(next_try_at) as due
+          from summary_jobs
+         where next_try_at is not null
+    """)
+    return rows[0]["due"]
+
+
+def summary_clock():
+    """The clock the free tier would not let this app keep.
+
+    Render does not provide a scheduler, and for most of this season the app
+    could not be one either: a free instance stops fifteen minutes after the
+    last request, so any thread holding a timer died with it. The clock was
+    therefore borrowed from outside, three times and badly -- a GitHub Action
+    that asks for every five minutes and is throttled to one run per 427; a
+    cron service whose maximum timeout is thirty seconds against a cold start
+    measured at 32.7, failing every morning and disabling itself twice; and
+    page traffic, which is twelve people a couple of times a week.
+
+    On a paid instance the process stays up, so the clock comes home. What
+    the external ones were approximating, this does directly.
+
+    It sleeps until the next due time rather than polling on a fixed beat.
+    The ladder is idle most of the week -- a job exists only between the
+    evening scores are entered and league midnight that night -- and a thread
+    waking every minute to find nothing would keep the database awake around
+    the clock for it. Neon suspends when idle and its allowance is metered,
+    so the quiet weeks should be quiet here too.
+
+    Failure never escapes: this thread stopping would stop the ladder, so
+    every lap is wrapped, and the sleep happens even when the body raised.
+    """
+    while True:
+        wait = CLOCK_IDLE
+        try:
+            with get_db() as conn:
+                due = next_summary_due(conn)
+            if due is None:
+                # Nothing is pending. A job can only appear from a request --
+                # scores entered, or retry pressed -- so there is nothing to
+                # watch for closely.
+                wait = CLOCK_IDLE
+            else:
+                now = datetime.datetime.now(datetime.timezone.utc)
+                ahead = (due - now).total_seconds()
+                if ahead <= 0:
+                    started = run_due_summaries("clock")
+                    if started:
+                        log.info("clock started %d: %s", len(started), started)
+                    # Claiming has already moved next_try_at an hour out. Look
+                    # again shortly rather than trusting that arithmetic here.
+                    wait = CLOCK_BUSY
+                else:
+                    wait = max(CLOCK_BUSY, min(CLOCK_IDLE, ahead))
+        except Exception:
+            log.exception("summary clock lap failed")
+        time.sleep(wait)
+
+
+@app.on_event("startup")
+def _start_summary_clock():
+    """One clock per process, daemon so it never holds up a shutdown."""
+    threading.Thread(target=summary_clock, name="summary-clock",
+                     daemon=True).start()
+    log.info("summary clock started")
 
 
 # What can be written, in the order the page offers it. The label is what an
@@ -9358,7 +9442,7 @@ async def tasks_summaries(request: Request):
     sent = request.headers.get("x-tasks-token") or ""
     if not hmac.compare_digest(sent, token):
         raise HTTPException(status_code=403, detail="Bad task token")
-    started = run_due_summaries()
+    started = run_due_summaries("task")
     if started:
         log.info("task: started %d summar%s: %s", len(started),
                  "y" if len(started) == 1 else "ies", started)

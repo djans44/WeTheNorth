@@ -15,7 +15,7 @@ Live at `https://wethenorth.onrender.com` · repo `github.com/djans44/WeTheNorth
 | Templates | **Jinja2**, server-rendered | No JS framework, no build step |
 | Client JS | Plain ES5-style, no dependencies | `app/static/*.js` |
 | Migrations | Numbered `.sql` files + a small runner | No ORM, no Alembic |
-| Hosting | **Render** free web service | Sleeps after 15 min idle |
+| Hosting | **Render** web service, paid compute | Always on since Dec 2026; was free and slept after 15 min idle |
 | Auth | Email match against `owners.email` | Session cookie, 8 hours |
 
 Deliberately no React, no npm, no Docker.
@@ -268,13 +268,32 @@ outlive several of them.
 
 **`summary_jobs`** — one row per week's account that is wanted. `attempts`,
 `last_error`, `next_try_at`, `done_at`. Retries live here rather than in
-memory because the free tier spins the app down, and a dict is forgotten on
-the first quiet quarter of an hour.
+memory because a deploy restarts the process at any time -- and until
+December 2026 fifteen idle minutes did too, so a dict was forgotten on the
+first quiet quarter of an hour.
 
 **`summary_attempts`** — one row per call. `started_at` and `finished_at`
 separately, so a row with no finish says the process went away mid-call;
-`source` says which of the three doors it came through; `calls` says how many
+`source` says which door it came through; `calls` says how many
 HTTP requests the attempt spent, an attempt being up to `ATTEMPTS` of them.
+
+There are four doors. `scores` is an admin entering results, `summaries` is
+somebody pressing retry, and both run an attempt immediately. The other two
+are clocks: `clock` is `summary_clock`, a thread that sleeps until
+`next_try_at` and is the mechanism; `traffic` is the middleware sweep, which
+any page request drives and which exists as a backstop in case that thread
+dies silently. A fifth value, `schedule`, appears on rows written before
+December 2026, when the two clocks were recorded identically and could not be
+told apart -- it means "a clock, unknown which".
+
+The clock had to be borrowed from outside until the instance stopped
+sleeping, and all three attempts are worth remembering before anyone
+reaches for a fourth. A GitHub Action asking for every five minutes is
+throttled to about one run per 427 minutes. cron-job.org every ten minutes
+is punctual but gives up after 30 seconds, against a cold start measured at
+32.7 -- so the first ping each morning failed, and it disables a job after
+enough consecutive failures, switching itself off twice. Page traffic is
+twelve people a couple of times a week.
 
 ---
 
@@ -528,7 +547,7 @@ Everything else requires a session (middleware redirects to `/`).
 
 | Route | Purpose |
 |---|---|
-| `POST /tasks/summaries` | Starts whatever week's account is due a retry. Called by a GitHub Action every five minutes, guarded by `TASKS_TOKEN` rather than a session, because there is nobody signed in |
+| `POST /tasks/summaries` | Starts whatever week's account is due a retry. Guarded by `TASKS_TOKEN` rather than a session, because there is nobody signed in. A GitHub Action asks every five minutes and is throttled to roughly one run in seven hours, so this is a backstop; the clock is `summary_clock` in-process |
 | `GET /health-check-tail` | A marker at the bottom of `main.py`. If it answers, every route above it was registered — which is the cheapest way to catch a file that stopped short |
 
 ---
@@ -634,9 +653,10 @@ handshake. With the pool, `/health` went from 2,720ms to **207ms** and
 
 Three things about it matter:
 
-- It is built on **first use, not at import**. Render's free tier cold-starts,
-  and a pool that blocked startup would turn every wake into a failed boot
-  rather than one slow request.
+- It is built on **first use, not at import**. This mattered most on the free
+  tier, where a pool that blocked startup would turn every wake from idle
+  into a failed boot rather than one slow request. It still protects the
+  first boot after a deploy.
 - `check=ConnectionPool.check_connection` is **not optional**. Neon drops idle
   connections and the instance sleeps, so a pooled connection can be dead when
   it is next handed out. Without the check, the first request after a quiet

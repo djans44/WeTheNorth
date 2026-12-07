@@ -9,7 +9,8 @@ enter results and run league tooling.
 - Python + FastAPI, server-rendered Jinja2 templates
 - Postgres on Neon (Postgres 18, default branch is named `production`, not `main`)
 - No JS framework. Vanilla JS in `static/app.js` only.
-- Hosted on Render free tier, auto-deploys from the `main` git branch
+- Hosted on Render, auto-deploys from the `main` git branch. A paid compute
+  instance since December 2026, so it no longer sleeps.
 - `/health` confirms the DB connection
 
 ## Environment constraints
@@ -17,11 +18,17 @@ enter results and run league tooling.
 - Local dev is Windows in PowerShell. Prefer running Python directly over
   shell-heavy one-liners; here-strings and `.Replace()` chains have failed
   silently on this machine before.
-- **Render's free tier has an ephemeral filesystem.** Anything written to disk is
-  lost on every deploy and every idle spin-down. Never persist user data to
-  local files — it goes in Postgres.
-- Render free tier also cold-starts, so the first request after idle is slow.
-  Don't add startup work that assumes a warm process.
+- **Render's filesystem is ephemeral.** Anything written to disk is lost on
+  every deploy. This is true of paid instances too, unless a persistent disk
+  is attached, and none is. Never persist user data to local files — it goes
+  in Postgres.
+- **The process is long-lived, and some things now depend on that.** On the
+  free tier it stopped after fifteen idle minutes, which made a background
+  thread impossible and sent the summary retry clock through three external
+  schedulers before it came home. `summary_clock` in `app/main.py` is a
+  thread that now assumes the process persists. Deploys still restart it, so
+  memory is still not storage: in-process caches carry their own TTL, and
+  anything that must survive goes in Postgres.
 - Secrets live in environment variables (`DATABASE_URL`, `SECRET_KEY`). Owner
   email addresses were set directly in Neon and are deliberately not in git.
   Never commit real emails or connection strings.

@@ -621,3 +621,30 @@ you add a route that approves, edits, rejects or deletes one, it has to call
 `sync_keeper_selections` -- the table is derived, not maintained, and a route
 that forgets leaves no error behind, only a wrong archive that reads as
 right.
+
+## 18. `retry_at`'s docstring names the wrong quota reset
+
+The docstring on `retry_at` in `app/main.py` explains why nothing carries
+into tomorrow, and justifies it partly like this: the free tier "resets at
+midnight Pacific, which is three in the morning here, so there is no hour
+left in the league's day when a spent quota could come back anyway."
+
+Gemini's free allowance resets at **midnight UTC**, which is 8pm Eastern --
+not 3am. That was established from the quota errors themselves, which carry
+a `resets_at`, after a day in early December when the allowance ran out and
+came back around 10pm Eastern.
+
+The behaviour is right and nothing needs to change about it. `retry_at` has
+always stopped at league midnight for the first reason the docstring gives,
+which still holds on its own: an account of Sunday's games still being
+chased on Tuesday is noise. The quota sentence was a second, decorative
+reason and it is simply wrong.
+
+Worth correcting because it is the kind of comment someone reasons from. A
+reader who believes the reset is at 3am would conclude that a job stopping
+at midnight can never benefit from waiting, when in fact a quota spent at
+6pm comes back two hours later, inside the league's own evening. If the
+retry ladder is ever revisited -- whether a quota failure should wait for
+8pm rather than stop for the night -- this comment points the wrong way.
+
+Fix is one paragraph of prose. No code, no migration.
