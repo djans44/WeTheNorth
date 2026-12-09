@@ -1899,6 +1899,21 @@ def rules(request: Request):
             select season_year, team_count, keeper_count
             from seasons order by season_year desc limit 1
         """)
+        # What the assembly has adopted and the prose below has not caught
+        # up with, by the section it touches. Only carried, proclaimed and
+        # not yet written in: once an admin marks it written in, the rules
+        # text is the record and the note would be saying the opposite of
+        # what the reader can see.
+        adopted = {}
+        for m in query(conn, """
+            select motion_id, title, rules_section, effective_season,
+                   proclaimed_at
+              from motions
+             where outcome = 'carried' and proclaimed_at is not null
+               and written_in_at is null and rules_section is not null
+             order by proclaimed_at
+        """):
+            adopted.setdefault(m["rules_section"], []).append(m)
     s = rows[0] if rows else {"season_year": None, "team_count": 12,
                               "keeper_count": 3}
     # %g so 10.0 reads as 10 while 2.5 stays 2.5.
@@ -1912,7 +1927,8 @@ def rules(request: Request):
                              for key, label in RIVAL_WEIGHT_LABELS],
                  "close_bonus": n(RIVAL_CLOSE_BONUS),
                  "close_margin": n(RIVAL_CLOSE_MARGIN),
-                 "prior_bonus": n(RIVAL_PRIOR_BONUS)})
+                 "prior_bonus": n(RIVAL_PRIOR_BONUS),
+                 "adopted": adopted})
 
 
 def _colour_holders(rows, skip=None):

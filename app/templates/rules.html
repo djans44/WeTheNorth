@@ -2,6 +2,20 @@
 {% from "macros.html" import leaf %}
 {% block title %}Rules | We the North{% endblock %}
 
+{# A rule the assembly has adopted that this page has not caught up with.
+   Gold, like everything else here that means "nothing is wrong, there is
+   something still to do". It disappears when an admin marks the motion
+   written in, because from then on the text below it is the record. #}
+{% macro adopted_note(adopted, section) %}
+  {% for a in adopted.get(section, []) %}
+    <p class="adoptednote">Adopted by the assembly on
+      {{ a.proclaimed_at | league_day }}, in force from
+      {{ a.effective_season }}: <b>{{ a.title }}</b>. The text below has not
+      been updated yet.
+      <a href="/assembly/proclamations">See what was decided</a>.</p>
+  {% endfor %}
+{% endmacro %}
+
 {% block content %}
 {# The rail the season, history and manager pages carry: one icon per
    section, widening on hover to name it, plain anchors so it still works as
@@ -104,8 +118,17 @@
     <a class="to-top" href="#top">Top</a>
   </header>
 
+  {# Not inside the header. That one is sticky and deliberately lost its
+     lede, along with every other page that took it -- a line in there is a
+     line of screen given up on every scroll. This is a pointer rather than
+     a lede: it says how the words below change, which the rail cannot. #}
+  <p class="note">Rules are changed by vote of the assembly in the
+    off-season, to take effect the next season. What the league has decided
+    is in the <a href="/assembly/proclamations">proclamations</a>.</p>
+
   <section id="league">
     <h2>The league</h2>
+    {{ adopted_note(adopted, 'league') }}
     <p>{{ s.team_count }} teams on Yahoo Fantasy. Two quarterbacks, superflex,
       half PPR.</p>
     <p>Starters are QB, two WR, two RB, a TE, a W/R/T and a Q/W/R/T, plus a
@@ -127,6 +150,7 @@
 
   <section id="playoffs">
     <h2>Playoffs</h2>
+    {{ adopted_note(adopted, 'playoffs') }}
     <p>Six teams make the championship bracket.</p>
     <ul class="ruleset">
       <li>The <b>top two</b> seeds get a first-round bye.</li>
@@ -157,6 +181,7 @@
 
   <section id="keepers">
     <h2>Keepers</h2>
+    {{ adopted_note(adopted, 'keepers') }}
     <p>You may keep up to {{ s.keeper_count }} players, drawn from your
       <b>end-of-season roster</b> &mdash; not from who drafted them. Trade for a
       player in November and he is yours to keep.</p>
@@ -254,6 +279,7 @@
 
   <section id="draft">
     <h2>Draft order and the board</h2>
+    {{ adopted_note(adopted, 'draft') }}
 
     <h3>The lottery</h3>
     <p>Ballots are handed out by where you finished last season, in tiers:</p>
@@ -283,6 +309,7 @@
 
   <section id="rivalries">
     <h2>Rivalries</h2>
+    {{ adopted_note(adopted, 'rivalries') }}
     <p>Every manager has exactly one rival each season. Rivalries are mutual,
       and nobody is two managers' rival.</p>
     <p>They are worked out from every game the two of you have ever played,
@@ -317,6 +344,7 @@
      and a reader who lands in either should be able to act on it. #}
   <section id="crests">
     <h2>Crests of honour</h2>
+    {{ adopted_note(adopted, 'crests') }}
     <p>Two kinds, and the shape tells you which.</p>
     <ul class="ruleset">
       <li><b>Crests</b> are shields. Win one and it is yours for good, and it
@@ -368,6 +396,7 @@
 
   <section id="joining">
     <h2>Joining and leaving</h2>
+    {{ adopted_note(adopted, 'joining') }}
     <p>When a manager leaves, their team does not dissolve.</p>
     <ul class="ruleset">
       <li>The incoming manager <b>takes over the vacant team as it stands</b>,

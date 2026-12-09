@@ -3056,6 +3056,24 @@ button.seal.working::before {
 .motion table { max-width: 24rem; }
 
 
+/* A rule adopted by the assembly that /rules has not caught up with. Gold
+   on a gold ghost, the site's way of saying nothing is wrong but something
+   is still to do -- the same reading as the nav counts. Not .note, which is
+   muted italic prose for an aside; this is the one thing in its section a
+   reader must not skim past. */
+.adoptednote {
+  margin: var(--s3) 0 var(--s4);
+  padding: var(--s3) var(--s4);
+  border-left: 3px solid var(--gold);
+  background: var(--gold-ghost);
+  font-family: var(--prose);
+  font-size: 0.9rem;
+  color: var(--gold-deep);
+}
+
+.adoptednote a { color: inherit; }
+
+
 /* ---- narrow screens ---- */
 
 @media (max-width: 48rem) {
