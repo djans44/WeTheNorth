@@ -1017,6 +1017,18 @@ form > button[type="submit"] { margin-top: var(--s5); }
 /* Four rems holds a round number, not a date. This one asks for an ISO date
    in words and then cut it off after the year. */
 .field > input.datefield { flex: 0 0 9rem; text-align: center; }
+/* A field whose control is a textarea. .field > input already flexes; this
+   is the same job for the other kind of box, added when motions became the
+   first form here with prose in it. */
+.field > textarea { flex: 1; min-width: 0; }
+
+/* And the label beside one belongs at the top of it. .field centres its
+   children, which is right for a one-line input and wrong against four rows
+   of textarea -- the label ends up level with the middle of the box and
+   reads as if it labels nothing. */
+.field.tall { align-items: flex-start; }
+.field.tall > label { padding-top: 0.45rem; }
+
 /* A field holding something long -- a player and their position and cost, or
    a line of explanation. min-width:0 is the part that matters: without it a
    select refuses to shrink below its widest option, which is how the keeper

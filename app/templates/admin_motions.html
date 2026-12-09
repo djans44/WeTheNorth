@@ -28,37 +28,48 @@
         rise before week one of {{ offseason.effective }} on
         {{ offseason.ends | day_month }}{% endif %}.</p>
 
-      <form method="post" action="/admin/motions" class="stack">
-        <label>Title
-          <input type="text" name="title" maxlength="200" required
+      {# .field, the same label-then-box row the owners and keeper pages use.
+         This form was built on .stack, which is an inline-flex centred column
+         meant for a sigil above a name -- borrowed for a form it put every
+         label above its box and the lot in the middle of the page. #}
+      <form method="post" action="/admin/motions">
+        <p class="field">
+          <label for="m-title">Title</label>
+          <input type="text" id="m-title" name="title" maxlength="200" required
                  placeholder="What the motion is called">
-        </label>
-        <label>The rule, as it would read
-          <textarea name="body" rows="4" required
+        </p>
+        <p class="field tall">
+          <label for="m-body">The rule</label>
+          <textarea id="m-body" name="body" rows="4" required
                     placeholder="The words that go into the rules if this carries"></textarea>
-        </label>
-        <label>Why, if it needs saying
-          <textarea name="reason" rows="2"></textarea>
-        </label>
-        <label>Section of the rules it touches
-          <select name="rules_section">
+        </p>
+        <p class="field tall">
+          <label for="m-reason">Why</label>
+          <textarea id="m-reason" name="reason" rows="2"
+                    placeholder="Optional"></textarea>
+        </p>
+        <p class="field">
+          <label for="m-section">Section</label>
+          <select id="m-section" name="rules_section" class="widepick">
             <option value="">Not tied to one section</option>
             {% for s in sections %}
               <option value="{{ s }}">{{ s }}</option>
             {% endfor %}
           </select>
-        </label>
-        <div class="pairings">
-          <label>It sits
-            <input type="datetime-local" name="opens" required>
-          </label>
-          <label>It rises
-            <input type="datetime-local" name="closes" required>
-          </label>
-          <label>Quorum
-            <input type="number" name="quorum" value="8" min="1" max="12">
-          </label>
-        </div>
+        </p>
+        <p class="field">
+          <label for="m-opens">It sits</label>
+          <input type="datetime-local" id="m-opens" name="opens" required>
+        </p>
+        <p class="field">
+          <label for="m-closes">It rises</label>
+          <input type="datetime-local" id="m-closes" name="closes" required>
+        </p>
+        <p class="field short">
+          <label for="m-quorum">Quorum</label>
+          <input type="number" id="m-quorum" name="quorum" value="8"
+                 min="1" max="12">
+        </p>
         <p class="note">Entered in league time. Carried when at least the
           quorum have voted and more are For than Against; abstentions count
           toward the quorum and not toward the result.</p>
@@ -142,36 +153,44 @@
 
           <details>
             <summary>Edit this motion</summary>
-            <form method="post" action="/admin/motions/edit" class="stack">
+            <form method="post" action="/admin/motions/edit">
               <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
-              <label>Title
-                <input type="text" name="title" value="{{ m.title }}" required>
-              </label>
-              <label>The rule, as it would read
-                <textarea name="body" rows="4" required>{{ m.body }}</textarea>
-              </label>
-              <label>Why, if it needs saying
-                <textarea name="reason" rows="2">{{ m.reason or '' }}</textarea>
-              </label>
-              <label>Section of the rules it touches
-                <select name="rules_section">
+              <p class="field">
+                <label for="e-title-{{ m.motion_id }}">Title</label>
+                <input type="text" id="e-title-{{ m.motion_id }}" name="title"
+                       value="{{ m.title }}" required>
+              </p>
+              <p class="field tall">
+                <label for="e-body-{{ m.motion_id }}">The rule</label>
+                <textarea id="e-body-{{ m.motion_id }}" name="body" rows="4"
+                          required>{{ m.body }}</textarea>
+              </p>
+              <p class="field tall">
+                <label for="e-reason-{{ m.motion_id }}">Why</label>
+                <textarea id="e-reason-{{ m.motion_id }}" name="reason"
+                          rows="2">{{ m.reason or '' }}</textarea>
+              </p>
+              <p class="field">
+                <label for="e-section-{{ m.motion_id }}">Section</label>
+                <select id="e-section-{{ m.motion_id }}" name="rules_section"
+                        class="widepick">
                   <option value="">Not tied to one section</option>
                   {% for s in sections %}
                     <option value="{{ s }}"
                       {% if s == m.rules_section %}selected{% endif %}>{{ s }}</option>
                   {% endfor %}
                 </select>
-              </label>
-              <div class="pairings">
-                <label>It sits
-                  <input type="datetime-local" name="opens"
-                         value="{{ m.opens_at | league_field }}" required>
-                </label>
-                <label>It rises
-                  <input type="datetime-local" name="closes"
-                         value="{{ m.closes_at | league_field }}" required>
-                </label>
-              </div>
+              </p>
+              <p class="field">
+                <label for="e-opens-{{ m.motion_id }}">It sits</label>
+                <input type="datetime-local" id="e-opens-{{ m.motion_id }}"
+                       name="opens" value="{{ m.opens_at | league_field }}" required>
+              </p>
+              <p class="field">
+                <label for="e-closes-{{ m.motion_id }}">It rises</label>
+                <input type="datetime-local" id="e-closes-{{ m.motion_id }}"
+                       name="closes" value="{{ m.closes_at | league_field }}" required>
+              </p>
               <div class="actionrow">
                 <button type="submit" class="seal quiet">Change the motion</button>
               </div>
