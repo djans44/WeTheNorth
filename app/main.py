@@ -5083,6 +5083,307 @@ async def admin_crests_revoke(request: Request):
         status_code=303)
 
 
+@app.get("/admin/motions", response_class=HTMLResponse)
+def admin_motions(request: Request):
+    """Rule changes before the league: table one, watch it, settle it.
+
+    Not keyed on a season. A motion belongs to the league rather than to a
+    year, and the season it takes effect from is worked out rather than
+    chosen, so there is no year picker here and no ?season= to get lost in.
+
+    This is the only route that selects who voted which way. The manager
+    pages ask motion_tally for counts and nothing else, which is how the
+    secrecy rule survives somebody adding a loop to a template later.
+    """
+    if not request.session.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Admins only")
+    with get_db() as conn:
+        rows = query(conn, """
+            select m.*, o.username as tabled_by_name,
+                   w.username as withdrawn_by_name,
+                   i.username as written_in_by_name
+              from motions m
+              join owners o on o.owner_id = m.tabled_by
+              left join owners w on w.owner_id = m.withdrawn_by
+              left join owners i on i.owner_id = m.written_in_by
+             order by m.tabled_at desc
+        """)
+        motions = []
+        for m in rows:
+            # The electorate is snapshotted on the first read after it opens,
+            # and this is a read. See ensure_motion_electors.
+            ensure_motion_electors(conn, m)
+            state = motion_state(m)
+            tally = motion_tally(conn, m["motion_id"])
+            said = query(conn, """
+                select o.username, o.owner_id, v.choice
+                  from motion_electors e
+                  join owners o on o.owner_id = e.owner_id
+                  left join motion_votes v
+                         on v.motion_id = e.motion_id
+                        and v.owner_id = e.owner_id
+                 where e.motion_id = %s
+                 order by v.choice nulls last, o.username
+            """, (m["motion_id"],))
+            verdict = None
+            if state == "risen" and not m["proclaimed_at"]:
+                verdict = motion_verdict(tally["votes_for"],
+                                         tally["votes_against"],
+                                         tally["votes_abstain"], m["quorum"])
+            motions.append({
+                "m": m, "state": state, "tally": tally, "said": said,
+                "silent": [r for r in said if r["choice"] is None],
+                "verdict": verdict,
+            })
+        begun, ends, played = offseason_bounds(conn)
+    return templates.TemplateResponse(
+        request=request, name="admin_motions.html",
+        context={"motions": motions, "sections": RULES_SECTIONS,
+                 "offseason": {"begun": begun, "ends": ends, "played": played,
+                               "effective": (played + 1) if played else None}})
+
+
+def _motions_back(msg=None, error=None):
+    """Back to the page with something to say, the way the admin pages do."""
+    from urllib.parse import quote
+    if error:
+        return RedirectResponse(url="/admin/motions?error=" + quote(error),
+                                status_code=303)
+    return RedirectResponse(url="/admin/motions?msg=" + quote(msg or ""),
+                            status_code=303)
+
+
+@app.post("/admin/motions")
+async def admin_motions_table(request: Request):
+    """Table a motion: entered, not yet open."""
+    if not request.session.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Admins only")
+    form = await request.form()
+    title = (form.get("title") or "").strip()
+    body = (form.get("body") or "").strip()
+    reason = (form.get("reason") or "").strip() or None
+    section = (form.get("rules_section") or "").strip() or None
+    opens = (form.get("opens") or "").strip()
+    closes = (form.get("closes") or "").strip()
+    quorum = (form.get("quorum") or "8").strip()
+
+    # Everything wrong at once, like the keeper windows: a form that refuses
+    # one fault at a time takes four tries to fill in.
+    problems = []
+    if not title:
+        problems.append("A motion needs a title.")
+    if not body:
+        problems.append("A motion needs the rule as it would read.")
+    if not opens or not closes:
+        problems.append("Say when it sits and when it rises.")
+    if section and section not in RULES_SECTIONS:
+        problems.append("That is not a section of the rules.")
+    try:
+        quorum = int(quorum)
+        if quorum < 1:
+            raise ValueError
+    except ValueError:
+        problems.append("The quorum has to be a whole number above nought.")
+        quorum = 8
+    if problems:
+        return _motions_back(error=" ".join(problems))
+
+    opens_at, closes_at = league_moment(opens), league_moment(closes)
+    if closes_at <= opens_at:
+        return _motions_back(error="It cannot rise before it sits.")
+
+    with get_db() as conn:
+        trouble = offseason_problems(conn, opens_at, closes_at)
+        if trouble:
+            return _motions_back(error=" ".join(trouble))
+        _, _, played = offseason_bounds(conn)
+        with conn.cursor() as cur:
+            cur.execute("""
+                insert into motions (title, body, reason, rules_section,
+                                     effective_season, quorum,
+                                     opens_at, closes_at, tabled_by)
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """, (title, body, reason, section, played + 1, quorum,
+                  opens_at, closes_at, request.session.get("owner_id")))
+        conn.commit()
+    return _motions_back("The motion is tabled. It takes effect from %d."
+                         % (played + 1))
+
+
+@app.post("/admin/motions/edit")
+async def admin_motions_edit(request: Request):
+    """Change a motion that has not opened.
+
+    Refused once it sits, with the reason rather than in silence: a vote was
+    cast against the words on screen, and editing them afterwards changes
+    what people voted for.
+    """
+    if not request.session.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Admins only")
+    form = await request.form()
+    motion_id = int(form["motion_id"])
+    title = (form.get("title") or "").strip()
+    body = (form.get("body") or "").strip()
+    reason = (form.get("reason") or "").strip() or None
+    section = (form.get("rules_section") or "").strip() or None
+    opens = (form.get("opens") or "").strip()
+    closes = (form.get("closes") or "").strip()
+
+    if not title or not body:
+        return _motions_back(error="A motion needs a title and the rule text.")
+    if section and section not in RULES_SECTIONS:
+        return _motions_back(error="That is not a section of the rules.")
+    if not opens or not closes:
+        return _motions_back(error="Say when it sits and when it rises.")
+    opens_at, closes_at = league_moment(opens), league_moment(closes)
+    if closes_at <= opens_at:
+        return _motions_back(error="It cannot rise before it sits.")
+
+    with get_db() as conn:
+        rows = query(conn, "select * from motions where motion_id = %s",
+                     (motion_id,))
+        if not rows:
+            return _motions_back(error="No such motion.")
+        state = motion_state(rows[0])
+        if state != "scheduled":
+            return _motions_back(
+                error="That motion %s and cannot be edited. Withdraw it and "
+                      "table a new one." % {
+                          "sitting": "is sitting",
+                          "risen": "has risen",
+                          "withdrawn": "is withdrawn",
+                      }.get(state, "is not open to editing"))
+        trouble = offseason_problems(conn, opens_at, closes_at)
+        if trouble:
+            return _motions_back(error=" ".join(trouble))
+        with conn.cursor() as cur:
+            cur.execute("""
+                update motions set title = %s, body = %s, reason = %s,
+                       rules_section = %s, opens_at = %s, closes_at = %s
+                 where motion_id = %s
+            """, (title, body, reason, section, opens_at, closes_at, motion_id))
+        conn.commit()
+    return _motions_back("The motion is changed.")
+
+
+@app.post("/admin/motions/act")
+async def admin_motions_act(request: Request):
+    """Open, withdraw, rise, proclaim, or mark written into the rules.
+
+    One route because these are five verbs on one row, and five routes that
+    each re-read the motion and re-check who is asking would be five places
+    to forget a check.
+
+    Every branch asks motion_state rather than reading closed_at. The
+    /admin/crests audit found a route that read the column directly and
+    disagreed with the page beside it, which is how a risen assembly came to
+    offer Proclaim and then refuse it.
+    """
+    if not request.session.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Admins only")
+    form = await request.form()
+    motion_id = int(form["motion_id"])
+    doing = form.get("action")
+    me = request.session.get("owner_id")
+
+    with get_db() as conn:
+        rows = query(conn, "select * from motions where motion_id = %s",
+                     (motion_id,))
+        if not rows:
+            return _motions_back(error="No such motion.")
+        m = rows[0]
+        state = motion_state(m)
+
+        if doing == "open":
+            if state != "scheduled":
+                return _motions_back(error="That motion is already %s." % state)
+            # Opening means now rather than the date it was tabled with, and
+            # the off-season is asked again: a window tabled legally in
+            # January is not necessarily legal once somebody has entered
+            # week one's Sunday.
+            now = datetime.datetime.now(datetime.timezone.utc)
+            trouble = offseason_problems(conn, now, m["closes_at"])
+            if trouble:
+                return _motions_back(error=" ".join(trouble))
+            if m["closes_at"] <= now:
+                return _motions_back(
+                    error="That motion was set to rise on %s, which has "
+                          "passed. Change the dates before opening it."
+                          % league_clock(m["closes_at"]))
+            with conn.cursor() as cur:
+                cur.execute("""
+                    update motions set opens_at = %s where motion_id = %s
+                """, (now, motion_id))
+            conn.commit()
+            told = "The motion sits. The league can vote on it now."
+
+        elif doing == "withdraw":
+            if state not in ("scheduled", "sitting"):
+                return _motions_back(
+                    error="A motion that has %s cannot be withdrawn."
+                          % ("risen" if state == "risen" else "been withdrawn"))
+            with conn.cursor() as cur:
+                cur.execute("""
+                    update motions set withdrawn_at = now(), withdrawn_by = %s
+                     where motion_id = %s
+                """, (me, motion_id))
+            conn.commit()
+            told = "The motion is withdrawn."
+
+        elif doing == "rise":
+            if state != "sitting":
+                return _motions_back(error="Only a sitting motion can be risen.")
+            with conn.cursor() as cur:
+                cur.execute("""
+                    update motions set closed_at = now() where motion_id = %s
+                """, (motion_id,))
+            conn.commit()
+            told = "The motion has risen. Nothing more can be said on it."
+
+        elif doing == "proclaim":
+            if state != "risen":
+                return _motions_back(
+                    error="A motion is proclaimed once it has risen, not "
+                          "while it %s." % ("sits" if state == "sitting"
+                                            else "is " + state))
+            if m["proclaimed_at"]:
+                return _motions_back(error="That motion is already proclaimed.")
+            ensure_motion_electors(conn, m)
+            tally = motion_tally(conn, motion_id)
+            outcome, why = motion_verdict(tally["votes_for"],
+                                          tally["votes_against"],
+                                          tally["votes_abstain"], m["quorum"])
+            with conn.cursor() as cur:
+                cur.execute("""
+                    update motions set outcome = %s, votes_for = %s,
+                           votes_against = %s, votes_abstain = %s,
+                           proclaimed_at = now()
+                     where motion_id = %s
+                """, (outcome, tally["votes_for"], tally["votes_against"],
+                      tally["votes_abstain"], motion_id))
+            conn.commit()
+            told = "Proclaimed: %s, %s." % (outcome, why)
+
+        elif doing == "written-in":
+            if m["outcome"] != "carried" or not m["proclaimed_at"]:
+                return _motions_back(
+                    error="Only a carried and proclaimed motion is written "
+                          "into the rules.")
+            with conn.cursor() as cur:
+                cur.execute("""
+                    update motions set written_in_at = now(),
+                           written_in_by = %s
+                     where motion_id = %s
+                """, (me, motion_id))
+            conn.commit()
+            told = "Marked as written into the rules."
+
+        else:
+            return _motions_back(error="No such action.")
+
+    return _motions_back(told)
+
+
 @app.get("/awake")
 def awake():
     """Alive, and nothing more. What a keep-warm ping should ask for.
@@ -7613,6 +7914,101 @@ def offseason_problems(conn, opens, closes):
                 "season has started would be changing the rules of a season "
                 "in progress.")
     return problems
+
+
+def motion_state(motion):
+    """Where a motion is: withdrawn, scheduled, sitting or risen.
+
+    Withdrawn is asked first and short-circuits, because a withdrawn motion
+    is not sitting however its dates read. Everything else defers to
+    poll_state, which already answers this for the honours ballot and does
+    not care which table the row came from. The /admin/crests audit found a
+    route asking closed_at directly and getting a different answer from the
+    page beside it; one rule, one place.
+    """
+    if not motion:
+        return "none"
+    if motion["withdrawn_at"]:
+        return "withdrawn"
+    return poll_state(motion)
+
+
+def elector_season(motion):
+    """The season whose managers vote on this motion.
+
+    effective_season is frozen when the motion is tabled, so this is frozen
+    with it -- the season just played, and not whatever offseason_bounds
+    would say today. A vote that took a fortnight must not change its
+    electorate because somebody entered a score in the middle of it.
+    """
+    return motion["effective_season"] - 1
+
+
+def ensure_motion_electors(conn, motion):
+    """Snapshot who may vote, once, on the first read after it opens.
+
+    Decided here rather than at the admin pressing Open the vote, because a
+    motion also opens by its own clock: poll_state rises and sits on the
+    dates with nobody present. A motion that opened at nine on a Sunday
+    would otherwise sit with an empty electorate and refuse every vote.
+
+    Idempotent, so every read can call it. The insert is the whole of the
+    decision -- there is no flag saying it has been done, because rows in
+    motion_electors are that flag.
+    """
+    if motion_state(motion) not in ("sitting", "risen"):
+        return
+    with conn.cursor() as cur:
+        cur.execute("""
+            insert into motion_electors (motion_id, owner_id)
+            select %s, t.owner_id from teams t where t.season_year = %s
+            on conflict (motion_id, owner_id) do nothing
+        """, (motion["motion_id"], elector_season(motion)))
+
+
+def motion_tally(conn, motion_id):
+    """For, against, abstain and the size of the electorate.
+
+    Counts only. The manager-facing routes may have this; who voted which
+    way is a separate query that only /admin/motions calls, so a template
+    that is never handed the names cannot leak them by a stray loop.
+    """
+    return query(conn, """
+        select count(*) filter (where v.choice = 'for')     as votes_for,
+               count(*) filter (where v.choice = 'against') as votes_against,
+               count(*) filter (where v.choice = 'abstain') as votes_abstain,
+               count(e.owner_id)                            as electors
+          from motion_electors e
+          left join motion_votes v
+                 on v.motion_id = e.motion_id and v.owner_id = e.owner_id
+         where e.motion_id = %s
+    """, (motion_id,))[0]
+
+
+def motion_verdict(votes_for, votes_against, votes_abstain, quorum):
+    """What a count decides, and the sentence saying why.
+
+    The league's rule, and it is worth spelling out because it is unusual:
+    all three choices count toward the quorum, and only For and Against
+    decide it. So 2 For, 1 Against and 5 Abstain is eight votes cast and
+    carried two to one. A tie is defeated, including nought-all with every
+    vote an abstention. Fewer than the quorum is defeated whatever the split.
+
+    The reason is returned with the outcome because "Defeated, four for and
+    four against" and "Defeated, six votes cast, no quorum" are different
+    things to read on a proclamation, and a page that only had the outcome
+    had to guess which had happened.
+    """
+    cast = votes_for + votes_against + votes_abstain
+    if cast < quorum:
+        return "defeated", ("%d vote%s cast, no quorum of %d"
+                            % (cast, "" if cast == 1 else "s", quorum))
+    if votes_for > votes_against:
+        return "carried", "%d for and %d against" % (votes_for, votes_against)
+    if votes_for == votes_against:
+        return "defeated", ("tied %d for and %d against"
+                            % (votes_for, votes_against))
+    return "defeated", "%d for and %d against" % (votes_for, votes_against)
 
 
 def summary_exists(conn, season, week):

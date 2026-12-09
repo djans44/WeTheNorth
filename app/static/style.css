@@ -3031,6 +3031,31 @@ button.seal.working::before {
 }
 
 
+/* One motion put to the league, on /admin/motions. Namespaced rather than
+   called .panel: .page is already the stone panel this sits inside, and a
+   bare name that general would be claimed by the next page that wanted a
+   box -- which is how .swatch came to mean two things.
+
+   Several motions can sit at once, so each needs an edge of its own. The
+   section around them supplies the outer padding; this only draws where one
+   ends and the next begins. */
+.motion {
+  padding: var(--s4);
+  border: var(--hairline);
+  border-radius: 2px;
+}
+
+.motion + .motion { margin-top: var(--s4); }
+
+/* The title carries the panel, so it does not also need the top margin a
+   heading gets in flowing text. */
+.motion > h3:first-child { margin-top: 0; }
+
+/* Who voted which way. Short, one row per manager, and it should not stretch
+   to the full width of a desktop panel the way a results table wants to. */
+.motion table { max-width: 24rem; }
+
+
 /* ---- narrow screens ---- */
 
 @media (max-width: 48rem) {

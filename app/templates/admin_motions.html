@@ -1,0 +1,226 @@
+{% extends "base.html" %}
+{% from "macros.html" import leaf %}
+{% block title %}Motions | We the North{% endblock %}
+
+{% block content %}
+<div class="page">
+  {# No year picker, unlike the other admin pages. A motion belongs to the
+     league rather than to a season, and the season it takes effect from is
+     worked out from the last one played rather than chosen. #}
+  <header class="page-head tight stuck">
+    <h1>{{ leaf(20) }}Motions</h1>
+    <a class="to-top" href="#top">Top</a>
+  </header>
+
+  <section>
+    <h2>Table a motion</h2>
+
+    {% if not offseason.begun %}
+      <p class="note">No season has a scored championship yet, so there is no
+        off-season to change the rules in.</p>
+    {% else %}
+      {# Said before the form rather than after a refusal. The off-season rule
+         is the one thing about this page that is easy to get wrong and
+         tedious to discover by being told no. #}
+      <p class="note">Rule changes are made in the off-season and take effect
+        the next season. A motion tabled now would take effect from
+        <b>{{ offseason.effective }}</b>{% if offseason.ends %}, and has to
+        rise before week one of {{ offseason.effective }} on
+        {{ offseason.ends | day_month }}{% endif %}.</p>
+
+      <form method="post" action="/admin/motions" class="stack">
+        <label>Title
+          <input type="text" name="title" maxlength="200" required
+                 placeholder="What the motion is called">
+        </label>
+        <label>The rule, as it would read
+          <textarea name="body" rows="4" required
+                    placeholder="The words that go into the rules if this carries"></textarea>
+        </label>
+        <label>Why, if it needs saying
+          <textarea name="reason" rows="2"></textarea>
+        </label>
+        <label>Section of the rules it touches
+          <select name="rules_section">
+            <option value="">Not tied to one section</option>
+            {% for s in sections %}
+              <option value="{{ s }}">{{ s }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <div class="pairings">
+          <label>It sits
+            <input type="datetime-local" name="opens" required>
+          </label>
+          <label>It rises
+            <input type="datetime-local" name="closes" required>
+          </label>
+          <label>Quorum
+            <input type="number" name="quorum" value="8" min="1" max="12">
+          </label>
+        </div>
+        <p class="note">Entered in league time. Carried when at least the
+          quorum have voted and more are For than Against; abstentions count
+          toward the quorum and not toward the result.</p>
+        <div class="actionrow">
+          <button type="submit" class="seal">Table this motion</button>
+        </div>
+      </form>
+    {% endif %}
+  </section>
+
+  <section>
+    <h2>Before the league</h2>
+
+    {% if not motions %}
+      {# An invitation, not an apology. #}
+      <p class="note">Nothing has been put to the league yet. A motion tabled
+        here sits for the managers to vote on, rises on its own date or when
+        you rise it, and is then proclaimed.</p>
+    {% endif %}
+
+    {% for row in motions %}
+      {% set m = row.m %}
+      <article class="motion">
+        <h3>{{ m.title }}</h3>
+        <p class="note">
+          {% if row.state == 'scheduled' %}Tabled, not yet open
+          {% elif row.state == 'sitting' %}Sitting until {{ m.closes_at | league_clock }}
+          {% elif row.state == 'withdrawn' %}Withdrawn by {{ m.withdrawn_by_name }}
+          {% elif m.proclaimed_at %}{{ m.outcome | capitalize }}
+          {% else %}Risen, awaiting proclamation{% endif %}
+          &middot; takes effect from {{ m.effective_season }}
+          &middot; tabled by {{ m.tabled_by_name }}
+          {% if m.rules_section %}&middot; {{ m.rules_section }}{% endif %}
+        </p>
+
+        <div class="decree">{{ m.body }}</div>
+        {% if m.reason %}<p>{{ m.reason }}</p>{% endif %}
+
+        {% if row.state in ('sitting', 'risen') %}
+          {# With names, which only this page gets. The managers see totals and
+             their own vote, and nothing else is ever selected for them. #}
+          <p>For {{ row.tally.votes_for }},
+             Against {{ row.tally.votes_against }},
+             Abstain {{ row.tally.votes_abstain }} &mdash;
+             {{ row.tally.votes_for + row.tally.votes_against + row.tally.votes_abstain }}
+             of {{ row.tally.electors }} voted, quorum {{ m.quorum }}.</p>
+          <table>
+            <thead><tr><th class="name">Manager</th><th class="name">Said</th></tr></thead>
+            <tbody>
+              {% for v in row.said %}
+                <tr><td class="name">{{ v.username }}</td>
+                    <td class="name">{{ v.choice or 'has not voted' }}</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        {% endif %}
+
+        {% if m.proclaimed_at %}
+          <p>For {{ m.votes_for }}, Against {{ m.votes_against }},
+             Abstain {{ m.votes_abstain }}. Proclaimed
+             {{ m.proclaimed_at | league_clock }}.</p>
+          {% if m.written_in_at %}
+            <p class="note">Written into the rules by {{ m.written_in_by_name }}
+              on {{ m.written_in_at | league_clock }}.</p>
+          {% endif %}
+        {% endif %}
+
+        {% if row.state == 'scheduled' %}
+          <div class="actionrow">
+            <form method="post" action="/admin/motions/act">
+              <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
+              <button type="submit" name="action" value="open" class="seal"
+                      data-confirm="Open the vote now? The text is frozen from this moment, because a vote is cast against the words on screen.">Open the vote</button>
+            </form>
+            <form method="post" action="/admin/motions/act">
+              <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
+              <button type="submit" name="action" value="withdraw" class="seal quiet"
+                      data-confirm="Withdraw this motion? It will not be voted on.">Withdraw</button>
+            </form>
+          </div>
+
+          <details>
+            <summary>Edit this motion</summary>
+            <form method="post" action="/admin/motions/edit" class="stack">
+              <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
+              <label>Title
+                <input type="text" name="title" value="{{ m.title }}" required>
+              </label>
+              <label>The rule, as it would read
+                <textarea name="body" rows="4" required>{{ m.body }}</textarea>
+              </label>
+              <label>Why, if it needs saying
+                <textarea name="reason" rows="2">{{ m.reason or '' }}</textarea>
+              </label>
+              <label>Section of the rules it touches
+                <select name="rules_section">
+                  <option value="">Not tied to one section</option>
+                  {% for s in sections %}
+                    <option value="{{ s }}"
+                      {% if s == m.rules_section %}selected{% endif %}>{{ s }}</option>
+                  {% endfor %}
+                </select>
+              </label>
+              <div class="pairings">
+                <label>It sits
+                  <input type="datetime-local" name="opens"
+                         value="{{ m.opens_at | league_field }}" required>
+                </label>
+                <label>It rises
+                  <input type="datetime-local" name="closes"
+                         value="{{ m.closes_at | league_field }}" required>
+                </label>
+              </div>
+              <div class="actionrow">
+                <button type="submit" class="seal quiet">Change the motion</button>
+              </div>
+            </form>
+          </details>
+        {% endif %}
+
+        {% if row.state == 'sitting' %}
+          <div class="actionrow">
+            {# The confirm states the count, because votes can change while a
+               motion sits: what is carried on Tuesday can be defeated on
+               Wednesday, and nothing is decided until it rises. The admin
+               decides; nothing auto-rises. #}
+            <form method="post" action="/admin/motions/act">
+              <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
+              <button type="submit" name="action" value="rise" class="seal"
+                      data-confirm="For {{ row.tally.votes_for }}, Against {{ row.tally.votes_against }}, Abstain {{ row.tally.votes_abstain }}, {{ row.tally.votes_for + row.tally.votes_against + row.tally.votes_abstain }} voted of {{ row.tally.electors }}. Rising now settles it on that count.">Rise it now</button>
+            </form>
+            <form method="post" action="/admin/motions/act">
+              <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
+              <button type="submit" name="action" value="withdraw" class="seal quiet"
+                      data-confirm="Withdraw this motion while it sits? The votes cast on it are discarded.">Withdraw</button>
+            </form>
+          </div>
+        {% endif %}
+
+        {% if row.state == 'risen' and not m.proclaimed_at %}
+          <div class="actionrow">
+            <form method="post" action="/admin/motions/act">
+              <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
+              <button type="submit" name="action" value="proclaim" class="seal"
+                      data-confirm="Proclaim this motion as {{ row.verdict[0] }}, {{ row.verdict[1] }}? The count is written onto the record and the league can see it.">Proclaim</button>
+            </form>
+          </div>
+          <p class="note">As it stands: {{ row.verdict[0] }},
+            {{ row.verdict[1] }}.</p>
+        {% endif %}
+
+        {% if m.outcome == 'carried' and m.proclaimed_at and not m.written_in_at %}
+          <div class="actionrow">
+            <form method="post" action="/admin/motions/act">
+              <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
+              <button type="submit" name="action" value="written-in" class="seal quiet"
+                      data-confirm="Mark as written into the rules? Do this once the rules page, and any code enforcing the old rule, have been brought into line.">Mark as written into the rules</button>
+            </form>
+          </div>
+        {% endif %}
+      </article>
+    {% endfor %}
+  </section>
+</div>
+{% endblock %}
