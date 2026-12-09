@@ -75,5 +75,58 @@
     </section>
   {% endfor %}
   {% endif %}
+
+  {# ---- motions decided ----
+     Outside the honours loop and its {% if %}, because a motion belongs to
+     the league rather than to a season. Counts, never names: the whole point
+     of the ballot is that a manager can vote against a friend's proposal.
+
+     Why it was defeated is said, not just that it was. "Four for and four
+     against" and "six votes cast, no quorum" are different stories, and the
+     league will ask which. #}
+  {% if motions %}
+    <section>
+      <h2>Motions decided</h2>
+      {% for row in motions %}
+        {% set m = row.m %}
+        <article class="motion">
+          <h3>{{ m.title }}</h3>
+          {% if row.withdrawn %}
+            <p class="note">Withdrawn {{ m.withdrawn_at | league_day }}
+              &mdash; it was never put to a vote.</p>
+          {% else %}
+            <p class="note"><b>{{ m.outcome | capitalize }}</b>, {{ row.why }}
+              &middot; {{ row.voted }} of {{ row.electors }} voted
+              &middot; from {{ m.effective_season }}
+              &middot; proclaimed {{ m.proclaimed_at | league_day }}</p>
+          {% endif %}
+
+          <div class="decree">{{ m.body }}</div>
+          {% if m.reason %}<p>{{ m.reason }}</p>{% endif %}
+
+          {% if not row.withdrawn %}
+            <p>For {{ m.votes_for }}, Against {{ m.votes_against }},
+               Abstain {{ m.votes_abstain }}. Quorum was {{ m.quorum }}.</p>
+          {% endif %}
+
+          {% if m.outcome == 'carried' %}
+            {% if m.written_in_at %}
+              <p class="note">Written into the rules
+                {{ m.written_in_at | league_day }}{% if m.written_in_by_name %}
+                by {{ m.written_in_by_name }}{% endif %}.
+                {% if m.rules_section %}See the {{ m.rules_section }} section
+                  of the <a href="/rules#{{ m.rules_section }}">rules</a>.{% endif %}</p>
+            {% else %}
+              {# Gold, like everything else on this site that means "nothing
+                 is wrong, there is something still to do". #}
+              <p class="note">Adopted, and the rules page has not caught up
+                yet.{% if m.rules_section %} It changes the
+                {{ m.rules_section }} section.{% endif %}</p>
+            {% endif %}
+          {% endif %}
+        </article>
+      {% endfor %}
+    </section>
+  {% endif %}
 </div>
 {% endblock %}

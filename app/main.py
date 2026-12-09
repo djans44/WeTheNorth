@@ -699,6 +699,11 @@ def nav_unvoted(owner_id):
                 if any(r["count"] and (not r["chosen"] or r["grown"] or r["lapsed"])
                        for r in rows):
                     n += 1
+            # And motions this manager may vote on and has not. One number
+            # covering both kinds of business, because two badges beside one
+            # nav heading can disagree and then neither is believed.
+            n += sum(1 for row in sitting_motions(conn, owner_id)
+                     if row["elector"] and not row["mine"])
             return n
     except Exception:
         return 0
@@ -3866,11 +3871,16 @@ def proclamations_page(request: Request, season: int = 0):
             where closed_at is not null or closes_at <= now()
             order by season_year desc
         """)]
+        # Read before the honours years are checked and handed to both ways
+        # out, for the same reason /assembly does it: a motion belongs to the
+        # league, so a year with no assembly must not hide what was decided.
+        motions = decided_motions(conn)
         if not years:
             return templates.TemplateResponse(
                 request=request, name="proclamations.html",
                 context={"years": [], "season": 0, "poll": None,
-                         "crests": [], "result": {}, "held": {}, "voters": 0})
+                         "crests": [], "result": {}, "held": {}, "voters": 0,
+                         "motions": motions})
         if season not in years:
             season = years[0]
         poll = poll_for(conn, season)
@@ -3895,7 +3905,7 @@ def proclamations_page(request: Request, season: int = 0):
         request=request, name="proclamations.html",
         context={"years": years, "season": season, "poll": poll,
                  "crests": crests, "result": result, "held": held,
-                 "voters": voters})
+                 "voters": voters, "motions": motions})
 
 
 @app.get("/rosters", response_class=HTMLResponse)
@@ -8056,6 +8066,43 @@ def motion_tally(conn, motion_id):
                  on v.motion_id = e.motion_id and v.owner_id = e.owner_id
          where e.motion_id = %s
     """, (motion_id,))[0]
+
+
+def decided_motions(conn):
+    """Every motion the league has settled, newest first. Counts, never names.
+
+    The reason is worked out again from the stored counts rather than kept in
+    a column. They cannot drift: the quorum lives on the motion precisely so
+    a past motion still reads correctly if the league ever changes it, and
+    the three totals are frozen at proclamation. So "why" is a function of
+    what is already here, and a column for it would be a second copy to
+    disagree.
+
+    Withdrawn motions are included. The league was asked and then it was
+    taken away, which is part of the record rather than something to tidy.
+    """
+    out = []
+    for m in query(conn, """
+        select m.*, i.username as written_in_by_name
+          from motions m
+          left join owners i on i.owner_id = m.written_in_by
+         where m.proclaimed_at is not null or m.withdrawn_at is not null
+         order by coalesce(m.proclaimed_at, m.withdrawn_at) desc
+    """):
+        electors = query(conn, """
+            select count(*) as n from motion_electors where motion_id = %s
+        """, (m["motion_id"],))[0]["n"]
+        why = None
+        if m["proclaimed_at"]:
+            _, why = motion_verdict(m["votes_for"], m["votes_against"],
+                                    m["votes_abstain"], m["quorum"])
+        out.append({
+            "m": m, "why": why, "electors": electors,
+            "voted": ((m["votes_for"] or 0) + (m["votes_against"] or 0)
+                      + (m["votes_abstain"] or 0)) if m["proclaimed_at"] else 0,
+            "withdrawn": bool(m["withdrawn_at"]),
+        })
+    return out
 
 
 def sitting_motions(conn, me):
