@@ -134,6 +134,12 @@ Selection runs in 3 sequential phases, each with its own submission window.
 ## UI conventions
 
 - Server-rendered Jinja templates. Shared components go in `templates/macros.html`.
+- **Namespacing applies to template variables, not just CSS classes.** A
+  `{% set %}` in `base.html` is visible inside a child's blocks and silently
+  beats the context a route passed in. `base.html` sets `drafts` to a count
+  for the nav badge, so a page handing in a list of that name rendered
+  `'int' object is not iterable`. Same trap as `.swatch` below, one layer up:
+  check `base.html` before naming a context variable after something general.
 - User feedback is bottom toasts rendered by `static/app.js`, with scroll
   position preserved across form posts. Do not reintroduce top-of-page banners.
 - The visual identity is **Westeros, not a building site**. Stone panels and
