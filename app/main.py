@@ -5248,11 +5248,27 @@ def admin_motions(request: Request):
                                 "tally": tally, "said": said,
                                 "verdict": verdict})
 
+        # Drafts: entered in advance, in no window yet. Kept separate from
+        # the list above because they are a different kind of thing to look
+        # at -- these are still being written, those are before the league.
+        # Not called "drafts": base.html already sets that name to the count
+        # of unpublished summary drafts for the nav badge, and a {% set %} in
+        # the parent shadows the context in a child block. The page rendered
+        # "'int' object is not iterable" until this was renamed.
+        draft_motions = query(conn, """
+            select m.*, o.username as tabled_by_name
+              from motions m
+              join owners o on o.owner_id = m.tabled_by
+             where m.poll_id is null and m.withdrawn_at is null
+             order by m.tabled_at
+        """)
         begun, ends, played = offseason_bounds(conn)
     return templates.TemplateResponse(
         request=request, name="admin_motions.html",
         context={"poll": poll, "state": state, "electors": electors,
-                 "motions": motions, "sections": RULES_SECTIONS,
+                 "motions": motions, "draft_motions": draft_motions,
+                 "sections": RULES_SECTIONS,
+                 "can_put": bool(poll) and state in ("scheduled", "sitting"),
                  "offseason": {"begun": begun, "ends": ends, "played": played,
                                "effective": (played + 1) if played else None}})
 
@@ -5379,25 +5395,22 @@ async def admin_motions_table(request: Request):
     if problems:
         return _motions_back(error=" ".join(problems))
 
+    # Always a draft, whatever the off-season is doing. Writing a motion down
+    # is not putting it to anybody: suggestions arrive across a season and the
+    # commissioner types them in as they come, then reviews them and chooses
+    # which go into the vote. Requiring a window first meant the only way to
+    # keep a motion in October was to not keep it.
     with get_db() as conn:
-        poll = motion_poll_for(conn)
-        if not poll:
-            return _motions_back(
-                error="Call the rule-change vote first. A motion is tabled "
-                      "into a window, and there is none.")
-        if poll_state(poll) == "risen":
-            return _motions_back(
-                error="That vote has risen. A motion tabled now would be one "
-                      "the league was never asked about.")
         with conn.cursor() as cur:
             cur.execute("""
                 insert into motions (title, body, reason, rules_section,
-                                     poll_id, tabled_by)
-                values (%s, %s, %s, %s, %s, %s)
-            """, (title, body, reason, section, poll["poll_id"],
+                                     tabled_by)
+                values (%s, %s, %s, %s, %s)
+            """, (title, body, reason, section,
                   request.session.get("owner_id")))
         conn.commit()
-    return _motions_back("The motion is tabled.")
+    return _motions_back("The motion is written down. Put it to the league "
+                         "when the vote is called.")
 
 
 @app.post("/admin/motions/edit")
@@ -5425,17 +5438,18 @@ async def admin_motions_edit(request: Request):
     with get_db() as conn:
         rows = query(conn, """
             select m.*, p.opens_at, p.closes_at, p.closed_at
-              from motions m join motion_polls p on p.poll_id = m.poll_id
+              from motions m
+              left join motion_polls p on p.poll_id = m.poll_id
              where m.motion_id = %s
         """, (motion_id,))
         if not rows:
             return _motions_back(error="No such motion.")
         m = rows[0]
-        state = motion_state(m, m)
-        if state != "scheduled":
+        state = motion_state(m, m if m["poll_id"] else None)
+        if state not in ("draft", "scheduled"):
             return _motions_back(
-                error="That motion %s and cannot be edited. Withdraw it and "
-                      "table a new one." % {
+                error="That motion %s and cannot be edited. A vote is cast "
+                      "against the words on screen." % {
                           "sitting": "is open for votes",
                           "risen": "has been decided",
                           "withdrawn": "is withdrawn",
@@ -5476,11 +5490,48 @@ async def admin_motions_act(request: Request):
         if not rows:
             return _motions_back(error="No such motion.")
         m = rows[0]
-        poll = query(conn, "select * from motion_polls where poll_id = %s",
-                     (m["poll_id"],))[0]
+        poll = None
+        if m["poll_id"]:
+            poll = query(conn, """
+                select * from motion_polls where poll_id = %s
+            """, (m["poll_id"],))[0]
         state = motion_state(m, poll)
 
-        if doing == "withdraw":
+        if doing == "put":
+            if state != "draft":
+                return _motions_back(
+                    error="That motion is already before the league.")
+            window = motion_poll_for(conn)
+            if not window:
+                return _motions_back(
+                    error="There is no rule-change vote to put it in. Call "
+                          "the vote first.")
+            if poll_state(window) == "risen":
+                return _motions_back(
+                    error="That vote has risen. A motion added now would be "
+                          "one the league was never asked about.")
+            with conn.cursor() as cur:
+                cur.execute("""
+                    update motions set poll_id = %s where motion_id = %s
+                """, (window["poll_id"], motion_id))
+            conn.commit()
+            told = ("%s is before the league." % m["title"])
+
+        elif doing == "discard":
+            # Deleted rather than withdrawn. Withdrawn means the league was
+            # asked and then it was taken away, which the proclamations
+            # record; a draft nobody was shown is not part of that record.
+            if state != "draft":
+                return _motions_back(
+                    error="Only a draft can be discarded. Withdraw it "
+                          "instead.")
+            with conn.cursor() as cur:
+                cur.execute("delete from motions where motion_id = %s",
+                            (motion_id,))
+            conn.commit()
+            told = "The draft is discarded."
+
+        elif doing == "withdraw":
             if state in ("withdrawn", "decided"):
                 return _motions_back(
                     error="A motion that has been %s cannot be withdrawn."
@@ -8092,18 +8143,21 @@ def motion_poll_for(conn, season=None):
 
 
 def motion_state(motion, poll):
-    """Where a motion is: withdrawn, decided, or wherever its window is.
+    """Where a motion is: draft, withdrawn, decided, or wherever its window is.
 
-    Only two of these belong to the motion. A motion is withdrawn or
-    proclaimed on its own; whether it can be voted on is the window's
-    business, and the window answers through poll_state -- the same function
-    the honours ballot uses, rather than a second definition of "sitting"
-    free to disagree with it.
+    Three of these belong to the motion. A motion with no window is a draft
+    -- entered and editable, not put to anybody -- and one that is withdrawn
+    or proclaimed is finished on its own account. Everything in between is
+    the window's business, and the window answers through poll_state, the
+    same function the honours ballot uses, rather than a second definition of
+    "sitting" free to disagree with it.
     """
     if motion["withdrawn_at"]:
         return "withdrawn"
     if motion["proclaimed_at"]:
         return "decided"
+    if not poll or not motion["poll_id"]:
+        return "draft"
     return poll_state(poll)
 
 

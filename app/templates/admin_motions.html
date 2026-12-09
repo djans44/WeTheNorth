@@ -2,6 +2,38 @@
 {% from "macros.html" import leaf %}
 {% block title %}Motions | We the North{% endblock %}
 
+{# The same fields three times over otherwise: writing one down, editing a
+   draft, editing one already in the vote. prefix keeps the label-for ids
+   unique on a page that can show several of these at once. #}
+{% macro motionfields(sections, prefix, m=None) %}
+  <p class="field">
+    <label for="{{ prefix }}-title">Title</label>
+    <input type="text" id="{{ prefix }}-title" name="title" maxlength="200"
+           required value="{{ m.title if m else '' }}"
+           {% if not m %}placeholder="What the motion is called"{% endif %}>
+  </p>
+  <p class="field tall">
+    <label for="{{ prefix }}-body">The rule</label>
+    <textarea id="{{ prefix }}-body" name="body" rows="4" required
+              {% if not m %}placeholder="The words that go into the rules if this carries"{% endif %}>{{ m.body if m else '' }}</textarea>
+  </p>
+  <p class="field tall">
+    <label for="{{ prefix }}-reason">Why</label>
+    <textarea id="{{ prefix }}-reason" name="reason" rows="2"
+              {% if not m %}placeholder="Optional"{% endif %}>{{ m.reason if m and m.reason else '' }}</textarea>
+  </p>
+  <p class="field">
+    <label for="{{ prefix }}-section">Section</label>
+    <select id="{{ prefix }}-section" name="rules_section" class="widepick">
+      <option value="">Not tied to one section</option>
+      {% for s in sections %}
+        <option value="{{ s }}"
+          {% if m and s == m.rules_section %}selected{% endif %}>{{ s }}</option>
+      {% endfor %}
+    </select>
+  </p>
+{% endmacro %}
+
 {% block content %}
 <div class="page">
   {# No year picker, unlike the other admin pages. There is one rule-change
@@ -12,18 +44,93 @@
     <a class="to-top" href="#top">Top</a>
   </header>
 
+  {# ---- writing them down ----
+     First on the page and never gated, because this is the part that happens
+     all year. Suggestions arrive off the site across a season and get typed
+     in as they come; the vote that decides them is called months later. A
+     motion written here is a draft and goes nowhere until it is put to the
+     league. #}
+  <section>
+    <h2>Write a motion down</h2>
+    <p class="note">A motion written here is a draft: yours to review and
+      edit, and seen by nobody until you put it to the league. Collect them
+      whenever they come up &mdash; the vote that decides them is called in
+      the off-season.</p>
+    <form method="post" action="/admin/motions">
+      {{ motionfields(sections, 'new') }}
+      <div class="actionrow">
+        <button type="submit" class="seal">Write it down</button>
+      </div>
+    </form>
+  </section>
+
+  {# ---- the drafts ---- #}
+  <section>
+    <h2>Drafts</h2>
+
+    {% if not draft_motions %}
+      <p class="note">Nothing waiting. Anything written above appears here
+        until it is put to the league.</p>
+    {% endif %}
+
+    {% for m in draft_motions %}
+      <article class="motion">
+        <h3>{{ m.title }}</h3>
+        <p class="note">Draft &middot; written {{ m.tabled_at | league_day }}
+          by {{ m.tabled_by_name }}
+          {% if m.rules_section %}&middot; {{ m.rules_section }}{% endif %}</p>
+
+        <div class="decree">{{ m.body }}</div>
+        {% if m.reason %}<p>{{ m.reason }}</p>{% endif %}
+
+        <div class="actionrow">
+          {% if can_put %}
+            <form method="post" action="/admin/motions/act">
+              <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
+              <button type="submit" name="action" value="put" class="seal"
+                      data-confirm="Put this motion to the league? It joins the rule-change vote and the managers can see it.">Put it to the league</button>
+            </form>
+          {% endif %}
+          <form method="post" action="/admin/motions/act">
+            <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
+            <button type="submit" name="action" value="discard"
+                    class="seal quiet"
+                    data-confirm="Discard this draft? It is deleted outright, which is right for something the league was never shown.">Discard</button>
+          </form>
+        </div>
+
+        {% if not can_put %}
+          <p class="note">{% if not poll %}Call the rule-change vote below and
+            this can be put to the league.{% else %}That vote has risen, so
+            nothing more can be added to it.{% endif %}</p>
+        {% endif %}
+
+        <details>
+          <summary>Edit this draft</summary>
+          <form method="post" action="/admin/motions/edit">
+            <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
+            {{ motionfields(sections, 'd' ~ m.motion_id, m) }}
+            <div class="actionrow">
+              <button type="submit" class="seal quiet">Change the motion</button>
+            </div>
+          </form>
+        </details>
+      </article>
+    {% endfor %}
+  </section>
+
   {# ---- the window ----
      One vote for all of an off-season's rule changes. Called once, then
-     everything tabled into it is decided together. A date per motion would
-     ask twelve managers to track five deadlines, and would make the rule
-     that this cannot overlap the honours assembly a comparison against as
-     many moving targets as there are motions. #}
+     everything put into it is decided together. A date per motion would ask
+     twelve managers to track five deadlines, and would make the rule that
+     this cannot overlap the honours assembly a comparison against as many
+     moving targets as there are motions. #}
   <section>
     <h2>The rule-change vote</h2>
 
     {% if not offseason.begun %}
       <p class="note">No season has a scored championship yet, so there is no
-        off-season to change the rules in.</p>
+        off-season to change the rules in. Drafts keep until there is.</p>
 
     {% elif not poll %}
       <p class="note">No rule-change vote has been called. Rule changes are
@@ -124,53 +231,14 @@
     {% endif %}
   </section>
 
-  {# ---- tabling ---- #}
-  {% if poll and state != 'risen' %}
-    <section>
-      <h2>Table a motion</h2>
-      {# .field, the same label-then-box row the owners and keeper pages use.
-         No dates and no quorum here: the window above owns both. #}
-      <form method="post" action="/admin/motions">
-        <p class="field">
-          <label for="m-title">Title</label>
-          <input type="text" id="m-title" name="title" maxlength="200" required
-                 placeholder="What the motion is called">
-        </p>
-        <p class="field tall">
-          <label for="m-body">The rule</label>
-          <textarea id="m-body" name="body" rows="4" required
-                    placeholder="The words that go into the rules if this carries"></textarea>
-        </p>
-        <p class="field tall">
-          <label for="m-reason">Why</label>
-          <textarea id="m-reason" name="reason" rows="2"
-                    placeholder="Optional"></textarea>
-        </p>
-        <p class="field">
-          <label for="m-section">Section</label>
-          <select id="m-section" name="rules_section" class="widepick">
-            <option value="">Not tied to one section</option>
-            {% for s in sections %}
-              <option value="{{ s }}">{{ s }}</option>
-            {% endfor %}
-          </select>
-        </p>
-        <div class="actionrow">
-          <button type="submit" class="seal">Table this motion</button>
-        </div>
-      </form>
-    </section>
-  {% endif %}
-
   {# ---- what is in the vote ---- #}
   <section>
-    <h2>Motions in this vote</h2>
+    <h2>Motions before the league</h2>
 
     {% if not motions %}
-      <p class="note">{% if poll %}Nothing tabled yet. A motion put here sits
-        for the managers to vote on as soon as the vote opens, and is
-        proclaimed once it rises.{% else %}Call the vote above, then table the
-        motions that go into it.{% endif %}</p>
+      <p class="note">{% if poll %}Nothing has been put to this vote yet. Put
+        a draft to the league above and it appears here.{% else %}Call the
+        vote, then put your drafts to the league.{% endif %}</p>
     {% endif %}
 
     {% for row in motions %}
@@ -183,7 +251,7 @@
           {% elif row.state == 'scheduled' %}Waiting for the vote to open
           {% elif row.state == 'sitting' %}Open for votes
           {% else %}Risen, awaiting proclamation{% endif %}
-          &middot; tabled by {{ m.tabled_by_name }}
+          &middot; written by {{ m.tabled_by_name }}
           {% if m.rules_section %}&middot; {{ m.rules_section }}{% endif %}
         </p>
 
@@ -223,62 +291,28 @@
           {% endif %}
         {% endif %}
 
-        {% if row.state == 'scheduled' %}
+        {% if row.state in ('scheduled', 'sitting') %}
           <div class="actionrow">
             <form method="post" action="/admin/motions/act">
               <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
               <button type="submit" name="action" value="withdraw"
                       class="seal quiet"
-                      data-confirm="Withdraw this motion? It will not be put to the league.">Withdraw</button>
+                      data-confirm="Withdraw this motion? The league has seen it, so it is withdrawn rather than deleted, and the proclamations will say so.">Withdraw</button>
             </form>
           </div>
+        {% endif %}
 
+        {% if row.state == 'scheduled' %}
           <details>
             <summary>Edit this motion</summary>
             <form method="post" action="/admin/motions/edit">
               <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
-              <p class="field">
-                <label for="e-title-{{ m.motion_id }}">Title</label>
-                <input type="text" id="e-title-{{ m.motion_id }}" name="title"
-                       value="{{ m.title }}" required>
-              </p>
-              <p class="field tall">
-                <label for="e-body-{{ m.motion_id }}">The rule</label>
-                <textarea id="e-body-{{ m.motion_id }}" name="body" rows="4"
-                          required>{{ m.body }}</textarea>
-              </p>
-              <p class="field tall">
-                <label for="e-reason-{{ m.motion_id }}">Why</label>
-                <textarea id="e-reason-{{ m.motion_id }}" name="reason"
-                          rows="2">{{ m.reason or '' }}</textarea>
-              </p>
-              <p class="field">
-                <label for="e-section-{{ m.motion_id }}">Section</label>
-                <select id="e-section-{{ m.motion_id }}" name="rules_section"
-                        class="widepick">
-                  <option value="">Not tied to one section</option>
-                  {% for s in sections %}
-                    <option value="{{ s }}"
-                      {% if s == m.rules_section %}selected{% endif %}>{{ s }}</option>
-                  {% endfor %}
-                </select>
-              </p>
+              {{ motionfields(sections, 'e' ~ m.motion_id, m) }}
               <div class="actionrow">
                 <button type="submit" class="seal quiet">Change the motion</button>
               </div>
             </form>
           </details>
-        {% endif %}
-
-        {% if row.state == 'sitting' %}
-          <div class="actionrow">
-            <form method="post" action="/admin/motions/act">
-              <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
-              <button type="submit" name="action" value="withdraw"
-                      class="seal quiet"
-                      data-confirm="Withdraw this motion while the vote is open? The votes cast on it are discarded.">Withdraw</button>
-            </form>
-          </div>
         {% endif %}
 
         {% if row.state == 'risen' %}

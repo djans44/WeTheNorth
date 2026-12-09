@@ -12,6 +12,16 @@ are updated by hand afterwards.
 Read the rest as the design, not as a description of the code. These are the
 places they part company.
 
+- **A motion can exist before there is a vote to put it in.** `poll_id` is
+  nullable and a null one is a draft: written down, reviewed, edited, and put
+  to the league when the vote is called. The Flow below starts at "an admin
+  tables a motion on /admin/motions ... and the voting window", which had the
+  window existing first; in practice suggestions arrive off the site across a
+  season and get typed in as they come, months before anybody calls the
+  off-season vote. Migration 067. A draft is **discarded by deleting it**,
+  not withdrawn -- withdrawn means the league was asked and then it was taken
+  away, which the proclamations record, and a draft nobody saw is not part of
+  that record.
 - **One voting window for all of an off-season's rule changes**, not a
   window per motion. This is the biggest departure and it reaches the schema:
   `motion_polls` holds `opens_at`, `closes_at`, `closed_at` and `quorum`, one
