@@ -12,11 +12,29 @@ are updated by hand afterwards.
 Read the rest as the design, not as a description of the code. These are the
 places they part company.
 
-- **The electorate is snapshotted on the first read after a motion opens**,
+- **One voting window for all of an off-season's rule changes**, not a
+  window per motion. This is the biggest departure and it reaches the schema:
+  `motion_polls` holds `opens_at`, `closes_at`, `closed_at` and `quorum`, one
+  row per off-season keyed by a unique `effective_season`, and `motions` keep
+  only what they say. A date per motion asked twelve managers to track five
+  deadlines, and made the no-overlap rule below a comparison against as many
+  moving targets as there were motions. Migration 066.
+- **Rule voting may not overlap the honours assembly**, refused when the
+  window is opened. The two were always meant to be sequential -- the
+  honours vote closes as the season ends and rule voting cannot open until
+  the championship is scored -- which is why they can share `/assembly`
+  without two deadlines appearing under one heading. `assembly_clash` makes
+  it a rule rather than a convention.
+- **`motion_votes` carries `poll_id`** and has two composite foreign keys.
+  One ties a vote to the window its motion belongs to, so the two cannot
+  drift; the other is what 065 was written for, that only an elector may
+  vote. Between them a wrong vote is impossible rather than merely unlikely.
+- **The electorate is snapshotted on the first read after the window opens**,
   which the Schema section below left as a choice. It had to be: a motion
   also opens by its own clock, because `poll_state` sits and rises on the
   dates with nobody present, so one that opened at nine on a Sunday would
-  otherwise sit with an empty electorate and refuse every vote.
+  otherwise sit with an empty electorate and refuse every vote. One
+  electorate per window, not per motion.
   `ensure_motion_electors` is idempotent and the rows are their own flag.
 - **The off-season keys off the latest *scored championship*, not
   `max(season_year)`.** Those differ exactly when it matters: setting next

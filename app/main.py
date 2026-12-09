@@ -1906,12 +1906,13 @@ def rules(request: Request):
         # what the reader can see.
         adopted = {}
         for m in query(conn, """
-            select motion_id, title, rules_section, effective_season,
-                   proclaimed_at
-              from motions
-             where outcome = 'carried' and proclaimed_at is not null
-               and written_in_at is null and rules_section is not null
-             order by proclaimed_at
+            select m.motion_id, m.title, m.rules_section, m.proclaimed_at,
+                   p.effective_season
+              from motions m
+              join motion_polls p on p.poll_id = m.poll_id
+             where m.outcome = 'carried' and m.proclaimed_at is not null
+               and m.written_in_at is null and m.rules_section is not null
+             order by m.proclaimed_at
         """):
             adopted.setdefault(m["rules_section"], []).append(m)
     s = rows[0] if rows else {"season_year": None, "team_count": 12,
@@ -3838,22 +3839,25 @@ async def assembly_motion_vote(request: Request):
         if not rows:
             return back(error="No such motion.")
         m = rows[0]
-        state = motion_state(m)
+        poll = query(conn, "select * from motion_polls where poll_id = %s",
+                     (m["poll_id"],))[0]
+        state = motion_state(m, poll)
         if state != "sitting":
-            return back(error="That motion %s, so nothing more can be said "
-                              "on it." % {"scheduled": "has not opened yet",
-                                          "risen": "has risen",
-                                          "withdrawn": "was withdrawn"}
-                              .get(state, "is not sitting"))
-        ensure_motion_electors(conn, m)
+            return back(error="That vote %s, so nothing more can be said on "
+                              "it." % {"scheduled": "has not opened yet",
+                                       "risen": "has risen",
+                                       "withdrawn": "was withdrawn",
+                                       "decided": "has been proclaimed"}
+                              .get(state, "is not open"))
+        ensure_motion_electors(conn, poll)
         if not query(conn, """
             select 1 from motion_electors
-             where motion_id = %s and owner_id = %s
-        """, (motion_id, me)):
-            # The composite foreign key would refuse the insert anyway. This
-            # is here to say why rather than show a database error.
+             where poll_id = %s and owner_id = %s
+        """, (poll["poll_id"], me)):
+            # Both composite foreign keys would refuse the insert anyway.
+            # This is here to say why rather than show a database error.
             return back(error="Only the managers who fielded a team in %d "
-                              "vote on this motion." % elector_season(m))
+                              "vote on these." % elector_season(poll))
         with conn.cursor() as cur:
             if choice == "none":
                 cur.execute("""
@@ -3863,11 +3867,12 @@ async def assembly_motion_vote(request: Request):
                 told = "Your vote on %s is taken back." % m["title"]
             else:
                 cur.execute("""
-                    insert into motion_votes (motion_id, owner_id, choice)
-                    values (%s, %s, %s)
+                    insert into motion_votes (motion_id, poll_id, owner_id,
+                                              choice)
+                    values (%s, %s, %s, %s)
                     on conflict (motion_id, owner_id) do update
                        set choice = excluded.choice, cast_at = now()
-                """, (motion_id, me, choice))
+                """, (motion_id, poll["poll_id"], me, choice))
                 told = "You voted %s on %s." % (choice, m["title"])
         conn.commit()
     return back(told)
@@ -5184,11 +5189,12 @@ async def admin_crests_revoke(request: Request):
 
 @app.get("/admin/motions", response_class=HTMLResponse)
 def admin_motions(request: Request):
-    """Rule changes before the league: table one, watch it, settle it.
+    """Rule changes before the league: open the window, table motions, settle
+    them.
 
-    Not keyed on a season. A motion belongs to the league rather than to a
-    year, and the season it takes effect from is worked out rather than
-    chosen, so there is no year picker here and no ?season= to get lost in.
+    Not keyed on a season. The window is the league's one rule-change vote of
+    the off-season, and the season it takes effect from is worked out rather
+    than chosen, so there is no year picker here and no ?season= to lose.
 
     This is the only route that selects who voted which way. The manager
     pages ask motion_tally for counts and nothing else, which is how the
@@ -5197,47 +5203,56 @@ def admin_motions(request: Request):
     if not request.session.get("is_admin"):
         raise HTTPException(status_code=403, detail="Admins only")
     with get_db() as conn:
-        rows = query(conn, """
-            select m.*, o.username as tabled_by_name,
-                   w.username as withdrawn_by_name,
-                   i.username as written_in_by_name
-              from motions m
-              join owners o on o.owner_id = m.tabled_by
-              left join owners w on w.owner_id = m.withdrawn_by
-              left join owners i on i.owner_id = m.written_in_by
-             order by m.tabled_at desc
-        """)
+        poll = motion_poll_for(conn)
+        ensure_motion_electors(conn, poll)
+        state = poll_state(poll) if poll else "none"
+        electors = 0
+        if poll:
+            electors = query(conn, """
+                select count(*) as n from motion_electors where poll_id = %s
+            """, (poll["poll_id"],))[0]["n"]
+
         motions = []
-        for m in rows:
-            # The electorate is snapshotted on the first read after it opens,
-            # and this is a read. See ensure_motion_electors.
-            ensure_motion_electors(conn, m)
-            state = motion_state(m)
-            tally = motion_tally(conn, m["motion_id"])
-            said = query(conn, """
-                select o.username, o.owner_id, v.choice
-                  from motion_electors e
-                  join owners o on o.owner_id = e.owner_id
-                  left join motion_votes v
-                         on v.motion_id = e.motion_id
-                        and v.owner_id = e.owner_id
-                 where e.motion_id = %s
-                 order by v.choice nulls last, o.username
-            """, (m["motion_id"],))
-            verdict = None
-            if state == "risen" and not m["proclaimed_at"]:
-                verdict = motion_verdict(tally["votes_for"],
-                                         tally["votes_against"],
-                                         tally["votes_abstain"], m["quorum"])
-            motions.append({
-                "m": m, "state": state, "tally": tally, "said": said,
-                "silent": [r for r in said if r["choice"] is None],
-                "verdict": verdict,
-            })
+        if poll:
+            for m in query(conn, """
+                select m.*, o.username as tabled_by_name,
+                       w.username as withdrawn_by_name,
+                       i.username as written_in_by_name
+                  from motions m
+                  join owners o on o.owner_id = m.tabled_by
+                  left join owners w on w.owner_id = m.withdrawn_by
+                  left join owners i on i.owner_id = m.written_in_by
+                 where m.poll_id = %s
+                 order by m.motion_id
+            """, (poll["poll_id"],)):
+                tally = motion_tally(conn, poll["poll_id"], m["motion_id"])
+                said = query(conn, """
+                    select o.username, v.choice
+                      from motion_electors e
+                      join owners o on o.owner_id = e.owner_id
+                      left join motion_votes v
+                             on v.poll_id = e.poll_id
+                            and v.owner_id = e.owner_id
+                            and v.motion_id = %s
+                     where e.poll_id = %s
+                     order by v.choice nulls last, o.username
+                """, (m["motion_id"], poll["poll_id"]))
+                verdict = None
+                if state == "risen" and not m["proclaimed_at"] \
+                        and not m["withdrawn_at"]:
+                    verdict = motion_verdict(tally["votes_for"],
+                                             tally["votes_against"],
+                                             tally["votes_abstain"],
+                                             poll["quorum"])
+                motions.append({"m": m, "state": motion_state(m, poll),
+                                "tally": tally, "said": said,
+                                "verdict": verdict})
+
         begun, ends, played = offseason_bounds(conn)
     return templates.TemplateResponse(
         request=request, name="admin_motions.html",
-        context={"motions": motions, "sections": RULES_SECTIONS,
+        context={"poll": poll, "state": state, "electors": electors,
+                 "motions": motions, "sections": RULES_SECTIONS,
                  "offseason": {"begun": begun, "ends": ends, "played": played,
                                "effective": (played + 1) if played else None}})
 
@@ -5252,9 +5267,100 @@ def _motions_back(msg=None, error=None):
                             status_code=303)
 
 
+@app.post("/admin/motions/window")
+async def admin_motions_window(request: Request):
+    """Open the rule-change vote, move its dates, or rise it.
+
+    One window for the whole off-season rather than a date per motion: the
+    league is asked about its rules once, and everything tabled is decided
+    together. It also makes the no-overlap rule a comparison against one
+    thing instead of against however many motions are open.
+    """
+    if not request.session.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Admins only")
+    form = await request.form()
+    doing = form.get("action")
+
+    with get_db() as conn:
+        poll = motion_poll_for(conn)
+        state = poll_state(poll) if poll else "none"
+
+        if doing == "rise":
+            if state != "sitting":
+                return _motions_back(error="Only a sitting vote can be risen.")
+            with conn.cursor() as cur:
+                cur.execute("""
+                    update motion_polls set closed_at = now()
+                     where poll_id = %s
+                """, (poll["poll_id"],))
+            conn.commit()
+            return _motions_back("The rule-change vote has risen. Nothing "
+                                 "more can be said on any of it.")
+
+        opens = (form.get("opens") or "").strip()
+        closes = (form.get("closes") or "").strip()
+        quorum = (form.get("quorum") or "8").strip()
+        problems = []
+        if not opens or not closes:
+            problems.append("Say when the vote sits and when it rises.")
+        try:
+            quorum = int(quorum)
+            if quorum < 1:
+                raise ValueError
+        except ValueError:
+            problems.append("The quorum has to be a whole number above nought.")
+            quorum = 8
+        if problems:
+            return _motions_back(error=" ".join(problems))
+        opens_at, closes_at = league_moment(opens), league_moment(closes)
+        if closes_at <= opens_at:
+            return _motions_back(error="It cannot rise before it sits.")
+
+        trouble = offseason_problems(conn, opens_at, closes_at)
+        trouble += assembly_clash(conn, opens_at, closes_at)
+        if trouble:
+            return _motions_back(error=" ".join(trouble))
+        _, _, played = offseason_bounds(conn)
+
+        with conn.cursor() as cur:
+            if doing == "open":
+                if poll and poll["effective_season"] == played + 1:
+                    return _motions_back(
+                        error="A rule-change vote for %d already exists. "
+                              "Change its dates instead." % (played + 1))
+                cur.execute("""
+                    insert into motion_polls (effective_season, quorum,
+                                              opens_at, closes_at, opened_by)
+                    values (%s, %s, %s, %s, %s)
+                """, (played + 1, quorum, opens_at, closes_at,
+                      request.session.get("owner_id")))
+                told = ("The rule-change vote is called. Anything carried "
+                        "takes effect from %d." % (played + 1))
+            elif doing == "dates":
+                if not poll:
+                    return _motions_back(error="There is no vote to change.")
+                if state == "risen":
+                    # Moving the dates of a vote already settled changes
+                    # nothing about what it decided and only makes the record
+                    # disagree with itself.
+                    return _motions_back(
+                        error="That vote has risen. Its dates are part of "
+                              "what the league was asked.")
+                cur.execute("""
+                    update motion_polls set opens_at = %s, closes_at = %s,
+                           quorum = %s, closed_at = null
+                     where poll_id = %s
+                """, (opens_at, closes_at, quorum, poll["poll_id"]))
+                told = "The dates are changed."
+            else:
+                return _motions_back(error="No such action.")
+        conn.commit()
+    return _motions_back(told)
+
+
 @app.post("/admin/motions")
 async def admin_motions_table(request: Request):
-    """Table a motion: entered, not yet open."""
+    """Table a motion into the open window. No dates: the window has them."""
     if not request.session.get("is_admin"):
         raise HTTPException(status_code=403, detail="Admins only")
     form = await request.form()
@@ -5262,60 +5368,45 @@ async def admin_motions_table(request: Request):
     body = (form.get("body") or "").strip()
     reason = (form.get("reason") or "").strip() or None
     section = (form.get("rules_section") or "").strip() or None
-    opens = (form.get("opens") or "").strip()
-    closes = (form.get("closes") or "").strip()
-    quorum = (form.get("quorum") or "8").strip()
 
-    # Everything wrong at once, like the keeper windows: a form that refuses
-    # one fault at a time takes four tries to fill in.
     problems = []
     if not title:
         problems.append("A motion needs a title.")
     if not body:
         problems.append("A motion needs the rule as it would read.")
-    if not opens or not closes:
-        problems.append("Say when it sits and when it rises.")
     if section and section not in RULES_SECTIONS:
         problems.append("That is not a section of the rules.")
-    try:
-        quorum = int(quorum)
-        if quorum < 1:
-            raise ValueError
-    except ValueError:
-        problems.append("The quorum has to be a whole number above nought.")
-        quorum = 8
     if problems:
         return _motions_back(error=" ".join(problems))
 
-    opens_at, closes_at = league_moment(opens), league_moment(closes)
-    if closes_at <= opens_at:
-        return _motions_back(error="It cannot rise before it sits.")
-
     with get_db() as conn:
-        trouble = offseason_problems(conn, opens_at, closes_at)
-        if trouble:
-            return _motions_back(error=" ".join(trouble))
-        _, _, played = offseason_bounds(conn)
+        poll = motion_poll_for(conn)
+        if not poll:
+            return _motions_back(
+                error="Call the rule-change vote first. A motion is tabled "
+                      "into a window, and there is none.")
+        if poll_state(poll) == "risen":
+            return _motions_back(
+                error="That vote has risen. A motion tabled now would be one "
+                      "the league was never asked about.")
         with conn.cursor() as cur:
             cur.execute("""
                 insert into motions (title, body, reason, rules_section,
-                                     effective_season, quorum,
-                                     opens_at, closes_at, tabled_by)
-                values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-            """, (title, body, reason, section, played + 1, quorum,
-                  opens_at, closes_at, request.session.get("owner_id")))
+                                     poll_id, tabled_by)
+                values (%s, %s, %s, %s, %s, %s)
+            """, (title, body, reason, section, poll["poll_id"],
+                  request.session.get("owner_id")))
         conn.commit()
-    return _motions_back("The motion is tabled. It takes effect from %d."
-                         % (played + 1))
+    return _motions_back("The motion is tabled.")
 
 
 @app.post("/admin/motions/edit")
 async def admin_motions_edit(request: Request):
-    """Change a motion that has not opened.
+    """Change a motion before the vote opens.
 
-    Refused once it sits, with the reason rather than in silence: a vote was
-    cast against the words on screen, and editing them afterwards changes
-    what people voted for.
+    Refused once the window sits, with the reason rather than in silence: a
+    vote was cast against the words on screen, and editing them afterwards
+    changes what people voted for.
     """
     if not request.session.get("is_admin"):
         raise HTTPException(status_code=403, detail="Admins only")
@@ -5325,58 +5416,52 @@ async def admin_motions_edit(request: Request):
     body = (form.get("body") or "").strip()
     reason = (form.get("reason") or "").strip() or None
     section = (form.get("rules_section") or "").strip() or None
-    opens = (form.get("opens") or "").strip()
-    closes = (form.get("closes") or "").strip()
 
     if not title or not body:
         return _motions_back(error="A motion needs a title and the rule text.")
     if section and section not in RULES_SECTIONS:
         return _motions_back(error="That is not a section of the rules.")
-    if not opens or not closes:
-        return _motions_back(error="Say when it sits and when it rises.")
-    opens_at, closes_at = league_moment(opens), league_moment(closes)
-    if closes_at <= opens_at:
-        return _motions_back(error="It cannot rise before it sits.")
 
     with get_db() as conn:
-        rows = query(conn, "select * from motions where motion_id = %s",
-                     (motion_id,))
+        rows = query(conn, """
+            select m.*, p.opens_at, p.closes_at, p.closed_at
+              from motions m join motion_polls p on p.poll_id = m.poll_id
+             where m.motion_id = %s
+        """, (motion_id,))
         if not rows:
             return _motions_back(error="No such motion.")
-        state = motion_state(rows[0])
+        m = rows[0]
+        state = motion_state(m, m)
         if state != "scheduled":
             return _motions_back(
                 error="That motion %s and cannot be edited. Withdraw it and "
                       "table a new one." % {
-                          "sitting": "is sitting",
-                          "risen": "has risen",
+                          "sitting": "is open for votes",
+                          "risen": "has been decided",
                           "withdrawn": "is withdrawn",
+                          "decided": "has been proclaimed",
                       }.get(state, "is not open to editing"))
-        trouble = offseason_problems(conn, opens_at, closes_at)
-        if trouble:
-            return _motions_back(error=" ".join(trouble))
         with conn.cursor() as cur:
             cur.execute("""
                 update motions set title = %s, body = %s, reason = %s,
-                       rules_section = %s, opens_at = %s, closes_at = %s
+                       rules_section = %s
                  where motion_id = %s
-            """, (title, body, reason, section, opens_at, closes_at, motion_id))
+            """, (title, body, reason, section, motion_id))
         conn.commit()
     return _motions_back("The motion is changed.")
 
 
 @app.post("/admin/motions/act")
 async def admin_motions_act(request: Request):
-    """Open, withdraw, rise, proclaim, or mark written into the rules.
+    """Withdraw a motion, proclaim it, or mark it written into the rules.
 
-    One route because these are five verbs on one row, and five routes that
-    each re-read the motion and re-check who is asking would be five places
-    to forget a check.
+    Opening and rising belong to the window, not here -- they are one act for
+    every motion in it.
 
     Every branch asks motion_state rather than reading closed_at. The
-    /admin/crests audit found a route that read the column directly and
-    disagreed with the page beside it, which is how a risen assembly came to
-    offer Proclaim and then refuse it.
+    /admin/crests audit found a route reading the column directly and
+    disagreeing with the page beside it, which is how a risen assembly came
+    to offer Proclaim and then refuse it.
     """
     if not request.session.get("is_admin"):
         raise HTTPException(status_code=403, detail="Admins only")
@@ -5391,36 +5476,16 @@ async def admin_motions_act(request: Request):
         if not rows:
             return _motions_back(error="No such motion.")
         m = rows[0]
-        state = motion_state(m)
+        poll = query(conn, "select * from motion_polls where poll_id = %s",
+                     (m["poll_id"],))[0]
+        state = motion_state(m, poll)
 
-        if doing == "open":
-            if state != "scheduled":
-                return _motions_back(error="That motion is already %s." % state)
-            # Opening means now rather than the date it was tabled with, and
-            # the off-season is asked again: a window tabled legally in
-            # January is not necessarily legal once somebody has entered
-            # week one's Sunday.
-            now = datetime.datetime.now(datetime.timezone.utc)
-            trouble = offseason_problems(conn, now, m["closes_at"])
-            if trouble:
-                return _motions_back(error=" ".join(trouble))
-            if m["closes_at"] <= now:
+        if doing == "withdraw":
+            if state in ("withdrawn", "decided"):
                 return _motions_back(
-                    error="That motion was set to rise on %s, which has "
-                          "passed. Change the dates before opening it."
-                          % league_clock(m["closes_at"]))
-            with conn.cursor() as cur:
-                cur.execute("""
-                    update motions set opens_at = %s where motion_id = %s
-                """, (now, motion_id))
-            conn.commit()
-            told = "The motion sits. The league can vote on it now."
-
-        elif doing == "withdraw":
-            if state not in ("scheduled", "sitting"):
-                return _motions_back(
-                    error="A motion that has %s cannot be withdrawn."
-                          % ("risen" if state == "risen" else "been withdrawn"))
+                    error="A motion that has been %s cannot be withdrawn."
+                          % ("withdrawn" if state == "withdrawn"
+                             else "proclaimed"))
             with conn.cursor() as cur:
                 cur.execute("""
                     update motions set withdrawn_at = now(), withdrawn_by = %s
@@ -5429,29 +5494,22 @@ async def admin_motions_act(request: Request):
             conn.commit()
             told = "The motion is withdrawn."
 
-        elif doing == "rise":
-            if state != "sitting":
-                return _motions_back(error="Only a sitting motion can be risen.")
-            with conn.cursor() as cur:
-                cur.execute("""
-                    update motions set closed_at = now() where motion_id = %s
-                """, (motion_id,))
-            conn.commit()
-            told = "The motion has risen. Nothing more can be said on it."
-
         elif doing == "proclaim":
             if state != "risen":
                 return _motions_back(
-                    error="A motion is proclaimed once it has risen, not "
-                          "while it %s." % ("sits" if state == "sitting"
-                                            else "is " + state))
-            if m["proclaimed_at"]:
-                return _motions_back(error="That motion is already proclaimed.")
-            ensure_motion_electors(conn, m)
-            tally = motion_tally(conn, motion_id)
+                    error="A motion is proclaimed once the vote has risen, "
+                          "not while it %s." % {
+                              "sitting": "is open",
+                              "scheduled": "has not opened",
+                              "withdrawn": "stands withdrawn",
+                              "decided": "is already proclaimed",
+                          }.get(state, "is where it is"))
+            ensure_motion_electors(conn, poll)
+            tally = motion_tally(conn, poll["poll_id"], motion_id)
             outcome, why = motion_verdict(tally["votes_for"],
                                           tally["votes_against"],
-                                          tally["votes_abstain"], m["quorum"])
+                                          tally["votes_abstain"],
+                                          poll["quorum"])
             with conn.cursor() as cur:
                 cur.execute("""
                     update motions set outcome = %s, votes_for = %s,
@@ -8015,99 +8073,181 @@ def offseason_problems(conn, opens, closes):
     return problems
 
 
-def motion_state(motion):
-    """Where a motion is: withdrawn, scheduled, sitting or risen.
+def motion_poll_for(conn, season=None):
+    """The rule-change window: the one for a season, or the latest there is.
 
-    Withdrawn is asked first and short-circuits, because a withdrawn motion
-    is not sitting however its dates read. Everything else defers to
-    poll_state, which already answers this for the honours ballot and does
-    not care which table the row came from. The /admin/crests audit found a
-    route asking closed_at directly and getting a different answer from the
-    page beside it; one rule, one place.
+    One per off-season, which effective_season enforces with a unique
+    constraint, so "the window for 2027" and "the newest window" are the same
+    question asked two ways.
     """
-    if not motion:
-        return "none"
+    if season:
+        rows = query(conn, """
+            select * from motion_polls where effective_season = %s
+        """, (season,))
+    else:
+        rows = query(conn, """
+            select * from motion_polls order by effective_season desc limit 1
+        """)
+    return rows[0] if rows else None
+
+
+def motion_state(motion, poll):
+    """Where a motion is: withdrawn, decided, or wherever its window is.
+
+    Only two of these belong to the motion. A motion is withdrawn or
+    proclaimed on its own; whether it can be voted on is the window's
+    business, and the window answers through poll_state -- the same function
+    the honours ballot uses, rather than a second definition of "sitting"
+    free to disagree with it.
+    """
     if motion["withdrawn_at"]:
         return "withdrawn"
-    return poll_state(motion)
+    if motion["proclaimed_at"]:
+        return "decided"
+    return poll_state(poll)
 
 
-def elector_season(motion):
-    """The season whose managers vote on this motion.
+def elector_season(poll):
+    """The season whose managers vote in this window.
 
-    effective_season is frozen when the motion is tabled, so this is frozen
-    with it -- the season just played, and not whatever offseason_bounds
-    would say today. A vote that took a fortnight must not change its
-    electorate because somebody entered a score in the middle of it.
+    effective_season is frozen when the window opens, so this is frozen with
+    it: the season just played, not whatever offseason_bounds would say
+    today. A window open for a fortnight must not change its electorate
+    because somebody entered a score in the middle of it.
     """
-    return motion["effective_season"] - 1
+    return poll["effective_season"] - 1
 
 
-def ensure_motion_electors(conn, motion):
-    """Snapshot who may vote, once, on the first read after it opens.
+def ensure_motion_electors(conn, poll):
+    """Snapshot who may vote, once, on the first read after the window opens.
 
     Decided here rather than at the admin pressing Open the vote, because a
-    motion also opens by its own clock: poll_state rises and sits on the
-    dates with nobody present. A motion that opened at nine on a Sunday
-    would otherwise sit with an empty electorate and refuse every vote.
+    window also opens by its own clock: poll_state sits and rises on the
+    dates with nobody present. A window that opened at nine on a Sunday would
+    otherwise sit with an empty electorate and refuse every vote.
 
     Idempotent, so every read can call it. The insert is the whole of the
-    decision -- there is no flag saying it has been done, because rows in
+    decision -- there is no flag saying it has been done, because the rows in
     motion_electors are that flag.
     """
-    if motion_state(motion) not in ("sitting", "risen"):
+    if not poll or poll_state(poll) not in ("sitting", "risen"):
         return
     with conn.cursor() as cur:
         cur.execute("""
-            insert into motion_electors (motion_id, owner_id)
+            insert into motion_electors (poll_id, owner_id)
             select %s, t.owner_id from teams t where t.season_year = %s
-            on conflict (motion_id, owner_id) do nothing
-        """, (motion["motion_id"], elector_season(motion)))
+            on conflict (poll_id, owner_id) do nothing
+        """, (poll["poll_id"], elector_season(poll)))
 
 
-def motion_tally(conn, motion_id):
-    """For, against, abstain and the size of the electorate.
+def motion_tally(conn, poll_id, motion_id):
+    """For, against, abstain on one motion, and the size of the electorate.
 
-    Counts only. The manager-facing routes may have this; who voted which
-    way is a separate query that only /admin/motions calls, so a template
-    that is never handed the names cannot leak them by a stray loop.
+    Counts only. The manager-facing routes may have this; who voted which way
+    is a separate query that only /admin/motions makes, so a template that is
+    never handed the names cannot leak them by a stray loop.
+
+    The electorate comes from the window and the votes from the motion, which
+    is the whole point of the shape: one roll of voters, several questions.
     """
     return query(conn, """
-        select count(*) filter (where v.choice = 'for')     as votes_for,
-               count(*) filter (where v.choice = 'against') as votes_against,
-               count(*) filter (where v.choice = 'abstain') as votes_abstain,
-               count(e.owner_id)                            as electors
+        select count(v.owner_id) filter (where v.choice = 'for')     as votes_for,
+               count(v.owner_id) filter (where v.choice = 'against') as votes_against,
+               count(v.owner_id) filter (where v.choice = 'abstain') as votes_abstain,
+               count(e.owner_id)                                     as electors
           from motion_electors e
           left join motion_votes v
-                 on v.motion_id = e.motion_id and v.owner_id = e.owner_id
-         where e.motion_id = %s
-    """, (motion_id,))[0]
+                 on v.poll_id = e.poll_id and v.owner_id = e.owner_id
+                and v.motion_id = %s
+         where e.poll_id = %s
+    """, (motion_id, poll_id))[0]
+
+
+def motion_verdict(votes_for, votes_against, votes_abstain, quorum):
+    """What a count decides, and the sentence saying why.
+
+    The league's rule, and worth spelling out because it is unusual: all
+    three choices count toward the quorum, and only For and Against decide
+    it. So 2 For, 1 Against and 5 Abstain is eight votes cast and carried two
+    to one. A tie is defeated, including nought-all with every vote an
+    abstention. Fewer than the quorum is defeated whatever the split.
+
+    The reason comes back with the outcome because "defeated, four for and
+    four against" and "defeated, six votes cast, no quorum" are different
+    things to read on a proclamation, and a page with only the outcome had to
+    guess which had happened.
+    """
+    cast = votes_for + votes_against + votes_abstain
+    if cast < quorum:
+        return "defeated", ("%d vote%s cast, no quorum of %d"
+                            % (cast, "" if cast == 1 else "s", quorum))
+    if votes_for > votes_against:
+        return "carried", "%d for and %d against" % (votes_for, votes_against)
+    if votes_for == votes_against:
+        return "defeated", ("tied %d for and %d against"
+                            % (votes_for, votes_against))
+    return "defeated", "%d for and %d against" % (votes_for, votes_against)
+
+
+def sitting_motions(conn, me):
+    """Motions open for votes now, with this manager's own vote and nothing
+    about anyone else's.
+
+    No counts. A manager sees the totals once the window rises; while it sits
+    they see only what they said themselves, so a late voter cannot read the
+    room before speaking.
+
+    One window governs all of them, so "is it sitting" is asked once of
+    poll_state rather than once per motion.
+    """
+    poll = motion_poll_for(conn)
+    if not poll or poll_state(poll) != "sitting":
+        return []
+    ensure_motion_electors(conn, poll)
+    elector, mine = False, {}
+    if me:
+        elector = bool(query(conn, """
+            select 1 from motion_electors where poll_id = %s and owner_id = %s
+        """, (poll["poll_id"], me)))
+        mine = {r["motion_id"]: r["choice"] for r in query(conn, """
+            select motion_id, choice from motion_votes
+             where poll_id = %s and owner_id = %s
+        """, (poll["poll_id"], me))}
+    return [{"m": m, "poll": poll, "elector": elector,
+             "mine": mine.get(m["motion_id"]),
+             "season": elector_season(poll)}
+            for m in query(conn, """
+                select * from motions
+                 where poll_id = %s and withdrawn_at is null
+                 order by motion_id
+            """, (poll["poll_id"],))]
 
 
 def decided_motions(conn):
     """Every motion the league has settled, newest first. Counts, never names.
 
     The reason is worked out again from the stored counts rather than kept in
-    a column. They cannot drift: the quorum lives on the motion precisely so
-    a past motion still reads correctly if the league ever changes it, and
-    the three totals are frozen at proclamation. So "why" is a function of
-    what is already here, and a column for it would be a second copy to
-    disagree.
+    a column. They cannot drift: the quorum lives on the window precisely so
+    a past vote still reads correctly if the league ever changes it, and the
+    three totals are frozen at proclamation. So "why" is a function of what is
+    already here, and a column for it would be a second copy to disagree.
 
-    Withdrawn motions are included. The league was asked and then it was
-    taken away, which is part of the record rather than something to tidy.
+    Withdrawn motions are included. The league was asked and then it was taken
+    away, which is part of the record rather than something to tidy.
     """
     out = []
     for m in query(conn, """
-        select m.*, i.username as written_in_by_name
+        select m.*, p.effective_season, p.quorum,
+               i.username as written_in_by_name
           from motions m
+          join motion_polls p on p.poll_id = m.poll_id
           left join owners i on i.owner_id = m.written_in_by
          where m.proclaimed_at is not null or m.withdrawn_at is not null
          order by coalesce(m.proclaimed_at, m.withdrawn_at) desc
     """):
         electors = query(conn, """
-            select count(*) as n from motion_electors where motion_id = %s
-        """, (m["motion_id"],))[0]["n"]
+            select count(*) as n from motion_electors where poll_id = %s
+        """, (m["poll_id"],))[0]["n"]
         why = None
         if m["proclaimed_at"]:
             _, why = motion_verdict(m["votes_for"], m["votes_against"],
@@ -8121,68 +8261,34 @@ def decided_motions(conn):
     return out
 
 
-def sitting_motions(conn, me):
-    """Motions open for votes now, with this manager's own vote and nothing
-    else about anyone else's.
+def assembly_clash(conn, opens, closes):
+    """Why this rule-change window collides with an honours assembly.
 
-    No counts. A manager sees the totals once a motion rises; while it sits
-    they see only what they themselves said, so a late voter cannot read the
-    room before speaking.
+    The league's rule, and the reason the two can share a page: the honours
+    vote closes as the season ends and rule voting does not open until it
+    has, so the two never sit at once. Enforced rather than assumed, because
+    an assembly left open by accident would otherwise put two different
+    deadlines on /assembly under one heading, each using the same words --
+    sits, rises -- for a different clock.
 
-    Candidates are picked by not being withdrawn and then filtered through
-    motion_state rather than by a where clause on the dates. The table holds
-    a handful of rows a year, and spelling the window out in SQL would be a
-    second definition of "sitting" to disagree with poll_state -- which is
-    the bug the /admin/crests audit found.
+    An assembly's real end is closed_at if it was risen early, otherwise
+    closes_at. Overlap is the ordinary test: it begins before this ends and
+    ends after this begins.
     """
-    out = []
-    for m in query(conn, """
-        select * from motions where withdrawn_at is null
-         order by opens_at
-    """):
-        if motion_state(m) != "sitting":
-            continue
-        ensure_motion_electors(conn, m)
-        elector, mine = False, None
-        if me:
-            elector = bool(query(conn, """
-                select 1 from motion_electors
-                 where motion_id = %s and owner_id = %s
-            """, (m["motion_id"], me)))
-            said = query(conn, """
-                select choice from motion_votes
-                 where motion_id = %s and owner_id = %s
-            """, (m["motion_id"], me))
-            mine = said[0]["choice"] if said else None
-        out.append({"m": m, "elector": elector, "mine": mine,
-                    "season": elector_season(m)})
-    return out
-
-
-def motion_verdict(votes_for, votes_against, votes_abstain, quorum):
-    """What a count decides, and the sentence saying why.
-
-    The league's rule, and it is worth spelling out because it is unusual:
-    all three choices count toward the quorum, and only For and Against
-    decide it. So 2 For, 1 Against and 5 Abstain is eight votes cast and
-    carried two to one. A tie is defeated, including nought-all with every
-    vote an abstention. Fewer than the quorum is defeated whatever the split.
-
-    The reason is returned with the outcome because "Defeated, four for and
-    four against" and "Defeated, six votes cast, no quorum" are different
-    things to read on a proclamation, and a page that only had the outcome
-    had to guess which had happened.
-    """
-    cast = votes_for + votes_against + votes_abstain
-    if cast < quorum:
-        return "defeated", ("%d vote%s cast, no quorum of %d"
-                            % (cast, "" if cast == 1 else "s", quorum))
-    if votes_for > votes_against:
-        return "carried", "%d for and %d against" % (votes_for, votes_against)
-    if votes_for == votes_against:
-        return "defeated", ("tied %d for and %d against"
-                            % (votes_for, votes_against))
-    return "defeated", "%d for and %d against" % (votes_for, votes_against)
+    rows = query(conn, """
+        select season_year,
+               opens_at,
+               coalesce(closed_at, closes_at) as ends_at
+          from crest_polls
+         where opens_at < %s and coalesce(closed_at, closes_at) > %s
+         order by season_year
+    """, (closes, opens))
+    return ["The %d honours assembly sits from %s until %s, and rule voting "
+            "cannot overlap it. The assembly closes as the season ends; rule "
+            "changes are voted on after it." % (
+                r["season_year"], league_clock(r["opens_at"]),
+                league_clock(r["ends_at"]))
+            for r in rows]
 
 
 def summary_exists(conn, season, week):

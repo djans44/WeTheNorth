@@ -36,76 +36,84 @@
 
   {# ---- motions ----
      Above the honours, because a rule change matters more than a crest, and
-     outside the {% if not poll %} below, because motions belong to the
-     league rather than to a season. A year with no assembly called, or a
-     ?season= pointing somewhere quiet, must still show a live vote.
+     outside the honours branch below, because motions belong to the league
+     rather than to a season: a year with no assembly called must still show
+     a live vote.
 
-     No running count anywhere in here. A manager sees the totals once a
-     motion rises; while it sits they see only what they said themselves, so
+     One window governs every motion in it, so when it rises, what it takes
+     effect from and what it takes to carry are said once here rather than
+     repeated on each motion. The honours vote keeps its own clock and says
+     so in its own band; the two cannot sit at once, which assembly_clash
+     enforces when the window is opened.
+
+     No running count anywhere in here. A manager sees the totals once the
+     window rises; while it sits they see only what they said themselves, so
      nobody reads the room before speaking. #}
-  <section>
-    <h2>Motions before the league</h2>
+  {% if motions %}
+    {% set poll = motions[0].poll %}
+    <section>
+      <h2>Rule changes before the league</h2>
 
-    {% if not motions %}
-      <p class="note">No rule change is before the league. The commissioners
-        put motions here in the off-season, to take effect the season
-        after, and the count beside Assembly in the nav tells you when one
-        is waiting on you. What past assemblies decided is in the
-        <a href="/assembly/proclamations">proclamations</a>.</p>
-    {% endif %}
+      <p class="draftstate live">
+        <b>The rule-change vote is open</b>
+        <span class="sub">Rises {{ poll.closes_at | league_hour }}. Anything
+          carried takes effect from {{ poll.effective_season }}.</span>
+      </p>
 
-    {% for row in motions %}
-      {% set m = row.m %}
-      <article class="motion">
-        <h3>{{ m.title }}</h3>
-        <p class="note">Takes effect from {{ m.effective_season }}
-          &middot; rises {{ m.closes_at | league_hour }}
-          {% if m.rules_section %}&middot; {{ m.rules_section }}{% endif %}</p>
+      <p class="note">A motion carries if at least {{ poll.quorum }} of you
+        vote on it and more are For than Against. Abstaining counts toward
+        the {{ poll.quorum }} and not toward the result, so it is a way of
+        making the vote count without taking a side. You can change or take
+        back any of these until the vote rises.</p>
 
-        <div class="decree">{{ m.body }}</div>
-        {% if m.reason %}<p>{{ m.reason }}</p>{% endif %}
-
-        <p class="note">Carried if at least {{ m.quorum }} of you vote and
-          more are For than Against. Abstaining counts toward the
-          {{ m.quorum }} and not toward the result.</p>
-
-        {% if not row.elector %}
-          {# Shown the motion but told plainly why there is nothing to press.
-             A retired manager, or one joining next season, can still read
-             what the league is deciding. #}
-          <p class="note">The managers who fielded a team in {{ row.season }}
-            vote on this one.</p>
-        {% else %}
-          {% if row.mine %}
-            <p class="note">You voted <b>{{ row.mine }}</b>. You can change it
-              or take it back until the motion rises.</p>
-          {% else %}
-            <p class="note">You have not voted on this motion.</p>
+      {% for row in motions %}
+        {% set m = row.m %}
+        <article class="motion">
+          <h3>{{ m.title }}</h3>
+          {% if m.rules_section %}
+            <p class="note">Changes the {{ m.rules_section }} section.</p>
           {% endif %}
-          <div class="actionrow">
-            {% for choice, label in [('for', 'For'), ('against', 'Against'),
-                                     ('abstain', 'Abstain')] %}
-              <form method="post" action="/assembly/motion">
-                <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
-                <input type="hidden" name="choice" value="{{ choice }}">
-                <button type="submit"
-                        class="seal{% if row.mine != choice %} quiet{% endif %}"
-                        {% if row.mine == choice %}aria-current="true"{% endif %}>{{ label }}</button>
-              </form>
-            {% endfor %}
+
+          <div class="decree">{{ m.body }}</div>
+          {% if m.reason %}<p>{{ m.reason }}</p>{% endif %}
+
+          {% if not row.elector %}
+            {# Shown the motion but told plainly why there is nothing to
+               press. A retired manager, or one joining next season, can
+               still read what the league is deciding. #}
+            <p class="note">The managers who fielded a team in
+              {{ row.season }} vote on this.</p>
+          {% else %}
             {% if row.mine %}
-              <form method="post" action="/assembly/motion">
-                <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
-                <input type="hidden" name="choice" value="none">
-                <button type="submit" class="seal quiet"
-                        data-confirm="Take your vote back? The motion will count you as not having spoken, which counts toward nothing.">Take it back</button>
-              </form>
+              <p class="note">You voted <b>{{ row.mine }}</b>.</p>
+            {% else %}
+              <p class="note">You have not voted on this one.</p>
             {% endif %}
-          </div>
-        {% endif %}
-      </article>
-    {% endfor %}
-  </section>
+            <div class="actionrow">
+              {% for choice, label in [('for', 'For'), ('against', 'Against'),
+                                       ('abstain', 'Abstain')] %}
+                <form method="post" action="/assembly/motion">
+                  <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
+                  <input type="hidden" name="choice" value="{{ choice }}">
+                  <button type="submit"
+                          class="seal{% if row.mine != choice %} quiet{% endif %}"
+                          {% if row.mine == choice %}aria-current="true"{% endif %}>{{ label }}</button>
+                </form>
+              {% endfor %}
+              {% if row.mine %}
+                <form method="post" action="/assembly/motion">
+                  <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
+                  <input type="hidden" name="choice" value="none">
+                  <button type="submit" class="seal quiet"
+                          data-confirm="Take your vote back? The motion will count you as not having spoken, which counts toward nothing.">Take it back</button>
+                </form>
+              {% endif %}
+            </div>
+          {% endif %}
+        </article>
+      {% endfor %}
+    </section>
+  {% endif %}
 
   {% if not poll %}
     <section>

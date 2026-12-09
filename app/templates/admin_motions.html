@@ -4,34 +4,132 @@
 
 {% block content %}
 <div class="page">
-  {# No year picker, unlike the other admin pages. A motion belongs to the
-     league rather than to a season, and the season it takes effect from is
-     worked out from the last one played rather than chosen. #}
+  {# No year picker, unlike the other admin pages. There is one rule-change
+     vote per off-season and the season it takes effect from is worked out
+     from the last one played, so there is nothing here for a year to select. #}
   <header class="page-head tight stuck">
     <h1>{{ leaf(20) }}Motions</h1>
     <a class="to-top" href="#top">Top</a>
   </header>
 
+  {# ---- the window ----
+     One vote for all of an off-season's rule changes. Called once, then
+     everything tabled into it is decided together. A date per motion would
+     ask twelve managers to track five deadlines, and would make the rule
+     that this cannot overlap the honours assembly a comparison against as
+     many moving targets as there are motions. #}
   <section>
-    <h2>Table a motion</h2>
+    <h2>The rule-change vote</h2>
 
     {% if not offseason.begun %}
       <p class="note">No season has a scored championship yet, so there is no
         off-season to change the rules in.</p>
-    {% else %}
-      {# Said before the form rather than after a refusal. The off-season rule
-         is the one thing about this page that is easy to get wrong and
-         tedious to discover by being told no. #}
-      <p class="note">Rule changes are made in the off-season and take effect
-        the next season. A motion tabled now would take effect from
-        <b>{{ offseason.effective }}</b>{% if offseason.ends %}, and has to
-        rise before week one of {{ offseason.effective }} on
-        {{ offseason.ends | day_month }}{% endif %}.</p>
 
+    {% elif not poll %}
+      <p class="note">No rule-change vote has been called. Rule changes are
+        made in the off-season and take effect the next season, so anything
+        carried would be in force from <b>{{ offseason.effective }}</b>{% if
+        offseason.ends %}, and the vote has to rise before week one of
+        {{ offseason.effective }} on {{ offseason.ends | day_month }}{% endif %}.
+        It cannot overlap the honours assembly either, which closes as the
+        season ends.</p>
+
+      <form method="post" action="/admin/motions/window">
+        <input type="hidden" name="action" value="open">
+        <p class="field">
+          <label for="w-opens">It sits</label>
+          <input type="datetime-local" id="w-opens" name="opens" required>
+        </p>
+        <p class="field">
+          <label for="w-closes">It rises</label>
+          <input type="datetime-local" id="w-closes" name="closes" required>
+        </p>
+        <p class="field short">
+          <label for="w-quorum">Quorum</label>
+          <input type="number" id="w-quorum" name="quorum" value="8"
+                 min="1" max="12">
+        </p>
+        <p class="note">Entered in league time. The quorum is how many must
+          vote on a motion before it can carry, and it is the same for every
+          motion in this vote.</p>
+        <div class="actionrow">
+          <button type="submit" class="seal">Call the vote</button>
+        </div>
+      </form>
+
+    {% else %}
+      {% if state == 'sitting' %}
+        <p class="draftstate live">
+          <b>Open for votes</b>
+          <span class="sub">Rises {{ poll.closes_at | league_clock }}.
+            {{ electors }} managers may vote.</span>
+        </p>
+      {% elif state == 'scheduled' %}
+        <p class="draftstate set">
+          <b>Called, not yet open</b>
+          <span class="sub">Sits {{ poll.opens_at | league_clock }}, rises
+            {{ poll.closes_at | league_clock }}.</span>
+        </p>
+      {% else %}
+        <p class="draftstate none">
+          <b>Risen</b>
+          <span class="sub">Nothing more can be said. Proclaim each motion
+            below.</span>
+        </p>
+      {% endif %}
+
+      <p class="note">In force from {{ poll.effective_season }} &middot;
+        quorum {{ poll.quorum }} &middot; called
+        {{ poll.opened_at | league_day }}</p>
+
+      {% if state != 'risen' %}
+        <details>
+          <summary>Change the dates</summary>
+          <form method="post" action="/admin/motions/window">
+            <input type="hidden" name="action" value="dates">
+            <p class="field">
+              <label for="d-opens">It sits</label>
+              <input type="datetime-local" id="d-opens" name="opens"
+                     value="{{ poll.opens_at | league_field }}" required>
+            </p>
+            <p class="field">
+              <label for="d-closes">It rises</label>
+              <input type="datetime-local" id="d-closes" name="closes"
+                     value="{{ poll.closes_at | league_field }}" required>
+            </p>
+            <p class="field short">
+              <label for="d-quorum">Quorum</label>
+              <input type="number" id="d-quorum" name="quorum"
+                     value="{{ poll.quorum }}" min="1" max="12">
+            </p>
+            <div class="actionrow">
+              <button type="submit" class="seal quiet">Change the dates</button>
+            </div>
+          </form>
+        </details>
+      {% endif %}
+
+      {% if state == 'sitting' %}
+        {# Votes can change while it sits, so what is carried on Tuesday can
+           be defeated on Wednesday. Nothing is settled until it rises, and
+           the confirm says the count so the decision is an informed one. #}
+        <div class="actionrow">
+          <form method="post" action="/admin/motions/window">
+            <input type="hidden" name="action" value="rise">
+            <button type="submit" class="seal"
+                    data-confirm="Rise the rule-change vote now? Every motion in it is settled on the count as it stands, and no vote can be changed afterwards.">Rise it now</button>
+          </form>
+        </div>
+      {% endif %}
+    {% endif %}
+  </section>
+
+  {# ---- tabling ---- #}
+  {% if poll and state != 'risen' %}
+    <section>
+      <h2>Table a motion</h2>
       {# .field, the same label-then-box row the owners and keeper pages use.
-         This form was built on .stack, which is an inline-flex centred column
-         meant for a sigil above a name -- borrowed for a form it put every
-         label above its box and the lot in the middle of the page. #}
+         No dates and no quorum here: the window above owns both. #}
       <form method="post" action="/admin/motions">
         <p class="field">
           <label for="m-title">Title</label>
@@ -57,37 +155,22 @@
             {% endfor %}
           </select>
         </p>
-        <p class="field">
-          <label for="m-opens">It sits</label>
-          <input type="datetime-local" id="m-opens" name="opens" required>
-        </p>
-        <p class="field">
-          <label for="m-closes">It rises</label>
-          <input type="datetime-local" id="m-closes" name="closes" required>
-        </p>
-        <p class="field short">
-          <label for="m-quorum">Quorum</label>
-          <input type="number" id="m-quorum" name="quorum" value="8"
-                 min="1" max="12">
-        </p>
-        <p class="note">Entered in league time. Carried when at least the
-          quorum have voted and more are For than Against; abstentions count
-          toward the quorum and not toward the result.</p>
         <div class="actionrow">
           <button type="submit" class="seal">Table this motion</button>
         </div>
       </form>
-    {% endif %}
-  </section>
+    </section>
+  {% endif %}
 
+  {# ---- what is in the vote ---- #}
   <section>
-    <h2>Before the league</h2>
+    <h2>Motions in this vote</h2>
 
     {% if not motions %}
-      {# An invitation, not an apology. #}
-      <p class="note">Nothing has been put to the league yet. A motion tabled
-        here sits for the managers to vote on, rises on its own date or when
-        you rise it, and is then proclaimed.</p>
+      <p class="note">{% if poll %}Nothing tabled yet. A motion put here sits
+        for the managers to vote on as soon as the vote opens, and is
+        proclaimed once it rises.{% else %}Call the vote above, then table the
+        motions that go into it.{% endif %}</p>
     {% endif %}
 
     {% for row in motions %}
@@ -95,12 +178,11 @@
       <article class="motion">
         <h3>{{ m.title }}</h3>
         <p class="note">
-          {% if row.state == 'scheduled' %}Tabled, not yet open
-          {% elif row.state == 'sitting' %}Sitting until {{ m.closes_at | league_clock }}
-          {% elif row.state == 'withdrawn' %}Withdrawn by {{ m.withdrawn_by_name }}
-          {% elif m.proclaimed_at %}{{ m.outcome | capitalize }}
+          {% if row.state == 'withdrawn' %}Withdrawn by {{ m.withdrawn_by_name }}
+          {% elif row.state == 'decided' %}{{ m.outcome | capitalize }}
+          {% elif row.state == 'scheduled' %}Waiting for the vote to open
+          {% elif row.state == 'sitting' %}Open for votes
           {% else %}Risen, awaiting proclamation{% endif %}
-          &middot; takes effect from {{ m.effective_season }}
           &middot; tabled by {{ m.tabled_by_name }}
           {% if m.rules_section %}&middot; {{ m.rules_section }}{% endif %}
         </p>
@@ -109,15 +191,18 @@
         {% if m.reason %}<p>{{ m.reason }}</p>{% endif %}
 
         {% if row.state in ('sitting', 'risen') %}
-          {# With names, which only this page gets. The managers see totals and
-             their own vote, and nothing else is ever selected for them. #}
+          {# With names, which only this page gets. The managers see their own
+             vote and nothing more, and nothing more is ever selected for
+             them. This is here so an admin can chase the quorum. #}
           <p>For {{ row.tally.votes_for }},
              Against {{ row.tally.votes_against }},
              Abstain {{ row.tally.votes_abstain }} &mdash;
-             {{ row.tally.votes_for + row.tally.votes_against + row.tally.votes_abstain }}
-             of {{ row.tally.electors }} voted, quorum {{ m.quorum }}.</p>
+             {{ row.tally.votes_for + row.tally.votes_against
+                + row.tally.votes_abstain }}
+             of {{ row.tally.electors }} voted, quorum {{ poll.quorum }}.</p>
           <table>
-            <thead><tr><th class="name">Manager</th><th class="name">Said</th></tr></thead>
+            <thead><tr><th class="name">Manager</th>
+              <th class="name">Said</th></tr></thead>
             <tbody>
               {% for v in row.said %}
                 <tr><td class="name">{{ v.username }}</td>
@@ -132,8 +217,9 @@
              Abstain {{ m.votes_abstain }}. Proclaimed
              {{ m.proclaimed_at | league_clock }}.</p>
           {% if m.written_in_at %}
-            <p class="note">Written into the rules by {{ m.written_in_by_name }}
-              on {{ m.written_in_at | league_clock }}.</p>
+            <p class="note">Written into the rules by
+              {{ m.written_in_by_name }} on
+              {{ m.written_in_at | league_clock }}.</p>
           {% endif %}
         {% endif %}
 
@@ -141,13 +227,9 @@
           <div class="actionrow">
             <form method="post" action="/admin/motions/act">
               <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
-              <button type="submit" name="action" value="open" class="seal"
-                      data-confirm="Open the vote now? The text is frozen from this moment, because a vote is cast against the words on screen.">Open the vote</button>
-            </form>
-            <form method="post" action="/admin/motions/act">
-              <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
-              <button type="submit" name="action" value="withdraw" class="seal quiet"
-                      data-confirm="Withdraw this motion? It will not be voted on.">Withdraw</button>
+              <button type="submit" name="action" value="withdraw"
+                      class="seal quiet"
+                      data-confirm="Withdraw this motion? It will not be put to the league.">Withdraw</button>
             </form>
           </div>
 
@@ -181,16 +263,6 @@
                   {% endfor %}
                 </select>
               </p>
-              <p class="field">
-                <label for="e-opens-{{ m.motion_id }}">It sits</label>
-                <input type="datetime-local" id="e-opens-{{ m.motion_id }}"
-                       name="opens" value="{{ m.opens_at | league_field }}" required>
-              </p>
-              <p class="field">
-                <label for="e-closes-{{ m.motion_id }}">It rises</label>
-                <input type="datetime-local" id="e-closes-{{ m.motion_id }}"
-                       name="closes" value="{{ m.closes_at | league_field }}" required>
-              </p>
               <div class="actionrow">
                 <button type="submit" class="seal quiet">Change the motion</button>
               </div>
@@ -200,24 +272,16 @@
 
         {% if row.state == 'sitting' %}
           <div class="actionrow">
-            {# The confirm states the count, because votes can change while a
-               motion sits: what is carried on Tuesday can be defeated on
-               Wednesday, and nothing is decided until it rises. The admin
-               decides; nothing auto-rises. #}
             <form method="post" action="/admin/motions/act">
               <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
-              <button type="submit" name="action" value="rise" class="seal"
-                      data-confirm="For {{ row.tally.votes_for }}, Against {{ row.tally.votes_against }}, Abstain {{ row.tally.votes_abstain }}, {{ row.tally.votes_for + row.tally.votes_against + row.tally.votes_abstain }} voted of {{ row.tally.electors }}. Rising now settles it on that count.">Rise it now</button>
-            </form>
-            <form method="post" action="/admin/motions/act">
-              <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
-              <button type="submit" name="action" value="withdraw" class="seal quiet"
-                      data-confirm="Withdraw this motion while it sits? The votes cast on it are discarded.">Withdraw</button>
+              <button type="submit" name="action" value="withdraw"
+                      class="seal quiet"
+                      data-confirm="Withdraw this motion while the vote is open? The votes cast on it are discarded.">Withdraw</button>
             </form>
           </div>
         {% endif %}
 
-        {% if row.state == 'risen' and not m.proclaimed_at %}
+        {% if row.state == 'risen' %}
           <div class="actionrow">
             <form method="post" action="/admin/motions/act">
               <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
@@ -229,11 +293,13 @@
             {{ row.verdict[1] }}.</p>
         {% endif %}
 
-        {% if m.outcome == 'carried' and m.proclaimed_at and not m.written_in_at %}
+        {% if m.outcome == 'carried' and m.proclaimed_at
+              and not m.written_in_at %}
           <div class="actionrow">
             <form method="post" action="/admin/motions/act">
               <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
-              <button type="submit" name="action" value="written-in" class="seal quiet"
+              <button type="submit" name="action" value="written-in"
+                      class="seal quiet"
                       data-confirm="Mark as written into the rules? Do this once the rules page, and any code enforcing the old rule, have been brought into line.">Mark as written into the rules</button>
             </form>
           </div>
