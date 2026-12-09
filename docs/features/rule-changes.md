@@ -1,10 +1,47 @@
 # Feature: Rule changes put to the assembly
 
-**Not built.** An admin puts a proposed rule change before the league, the
-managers vote for or against it, and the result is recorded and proclaimed.
-A carried change is a decision, not a code change: the site records that the
-league adopted it and from which season, and the rules page and any code that
-enforces the old rule are updated by hand afterwards.
+**Built, December 2026**, in five commits from `ff37a32` to `8a38345`. An
+admin puts a proposed rule change before the league, the managers vote for or
+against it, and the result is recorded and proclaimed. A carried change is a
+decision, not a code change: the site records that the league adopted it and
+from which season, and the rules page and any code that enforces the old rule
+are updated by hand afterwards.
+
+### Where the build differs from what is written below
+
+Read the rest as the design, not as a description of the code. These are the
+places they part company.
+
+- **The electorate is snapshotted on the first read after a motion opens**,
+  which the Schema section below left as a choice. It had to be: a motion
+  also opens by its own clock, because `poll_state` sits and rises on the
+  dates with nobody present, so one that opened at nine on a Sunday would
+  otherwise sit with an empty electorate and refuse every vote.
+  `ensure_motion_electors` is idempotent and the rows are their own flag.
+- **The off-season keys off the latest *scored championship*, not
+  `max(season_year)`.** Those differ exactly when it matters: setting next
+  season up creates its row mid-off-season, and taking the highest year then
+  demands a championship a year away and refuses every motion during the one
+  window motions are for. `offseason_bounds` returns
+  `(begun, ends_at, played)`.
+- **Being past the off-season is refused separately** from closing too late.
+  "Rise before week one of 2026, which is Sun 13 Sep" reads as a scheduling
+  nit when the real answer is that the window is spent.
+- **Five verbs, one route.** `POST /admin/motions/act` takes `open`,
+  `withdraw`, `rise`, `proclaim` and `written-in` on an `action` field,
+  rather than a route each. Every branch asks `motion_state`.
+- **Withdrawn motions appear on the proclamations page.** The league was
+  asked and then it was taken away, which is record rather than clutter.
+- **The pointer line on `/rules` sits after `</header>`, not inside it.**
+  That header is `position: sticky` and deliberately lost its lede, so a
+  line inside is a line of screen surrendered on every scroll.
+- **Two classes were added**, both namespaced: `.motion` for one motion on a
+  page, and `.adoptednote` for the gold note on `/rules`. `.panel` was not
+  used -- `.page` is already the stone panel, and a name that general gets
+  claimed by the next page that wants a box.
+- **The DDL uses identity columns and `integer`**, not `serial` and `int`,
+  matching the migrations since 050, and adds both-or-neither checks on the
+  withdrawn, proclaimed and written-in column pairs.
 
 ## Decided by the league
 
