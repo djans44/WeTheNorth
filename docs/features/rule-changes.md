@@ -29,6 +29,14 @@ places they part company.
   only what they say. A date per motion asked twelve managers to track five
   deadlines, and made the no-overlap rule below a comparison against as many
   moving targets as there were motions. Migration 066.
+- **The vote cannot be called until the next season exists.** The
+  rule-change vote is where that season begins, so its `seasons` row has to
+  be there, with a `week_one_sunday` on it -- which is also what says when
+  the vote must rise by. The Off-season section below says that if the next
+  season's row does not exist "the off-season has no end, which is fine".
+  It is not fine: it means there is no vote to be held yet. Both cases are
+  refused and say which is missing, and the form is hidden rather than shown
+  and broken.
 - **Rule voting may not overlap the honours assembly**, refused when the
   window is opened. The two were always meant to be sequential -- the
   honours vote closes as the season ends and rule voting cannot open until

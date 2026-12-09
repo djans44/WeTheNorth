@@ -8074,10 +8074,14 @@ def offseason_bounds(conn):
 
     It begins when the latest season played has a scored championship, which
     is the marker final_week reads and means the same thing: that season is
-    over. It ends at the following season's week one Sunday. That row often
-    does not exist yet -- it is created when somebody sets the next season up
-    -- and until it does the off-season has no end, which is fine and is why
-    ends_at is nullable rather than a date far in the future.
+    over. It ends at the following season's week one Sunday.
+
+    ends_at is None when the next season has no row yet, or has one with no
+    week one Sunday on it. That is not an off-season without an end; it is a
+    rule-change vote that cannot be held, because the vote is the first act
+    of the season it sets the rules for and that season has to exist to be
+    acted on. offseason_problems refuses it and says which of the two is
+    missing.
 
     The season played is found by asking which championship has a score, not
     by taking max(season_year). Those differ exactly when it matters: setting
@@ -8117,6 +8121,22 @@ def offseason_problems(conn, opens, closes):
     if not begun:
         return ["No season has a scored championship yet, so there is no "
                 "off-season to change the rules in."]
+    if ends is None:
+        # The vote is the first act of the season it sets the rules for, so
+        # that season has to exist before anybody can be asked. It is also
+        # what bounds the off-season: without a week one there is nothing
+        # the vote has to finish before.
+        exists = query(conn, """
+            select week_one_sunday from seasons where season_year = %s
+        """, (played + 1,))
+        if not exists:
+            return ["The %d season has not been set up yet. The rule-change "
+                    "vote is where %d begins, so create the season first -- "
+                    "it is also what says when the vote has to rise by."
+                    % (played + 1, played + 1)]
+        return ["The %d season has no week one Sunday yet. Set it on the "
+                "season, and the vote has to rise before it."
+                % (played + 1)]
     if ends is not None:
         # Compared in league time. The stored value is a date, and week one
         # Sunday means that whole day is already the season.

@@ -58,14 +58,23 @@
         off-season to change the rules in. Drafts keep until there is.</p>
 
     {% elif not poll %}
-      <p class="note">No rule-change vote has been called. Rule changes are
-        made in the off-season and take effect the next season, so anything
-        carried would be in force from <b>{{ offseason.effective }}</b>{% if
-        offseason.ends %}, and the vote has to rise before week one of
-        {{ offseason.effective }} on {{ offseason.ends | day_month }}{% endif %}.
-        It cannot overlap the honours assembly either, which closes as the
-        season ends.</p>
+      {% if not offseason.ends %}
+        {# The vote is where the next season begins, so that season has to
+           exist before anybody can be asked. It is also what bounds the
+           off-season: without a week one there is nothing to rise before. #}
+        <p class="note">No rule-change vote can be called yet. The vote is
+          where <b>{{ offseason.effective }}</b> begins, so set that season
+          up first &mdash; with its week one Sunday, which is what the vote
+          has to rise before. Drafts keep until then.</p>
+      {% else %}
+        <p class="note">No rule-change vote has been called. Anything carried
+          would be in force from <b>{{ offseason.effective }}</b>, and the
+          vote has to rise before week one on
+          {{ offseason.ends | day_month }}. It cannot overlap the honours
+          assembly either, which closes as the season ends.</p>
+      {% endif %}
 
+      {% if offseason.ends %}
       <form method="post" action="/admin/motions/window">
         <input type="hidden" name="action" value="open">
         <p class="field">
@@ -88,6 +97,7 @@
           <button type="submit" class="seal">Call the vote</button>
         </div>
       </form>
+      {% endif %}
 
     {% else %}
       {% if state == 'sitting' %}
