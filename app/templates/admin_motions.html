@@ -44,81 +44,6 @@
     <a class="to-top" href="#top">Top</a>
   </header>
 
-  {# ---- writing them down ----
-     First on the page and never gated, because this is the part that happens
-     all year. Suggestions arrive off the site across a season and get typed
-     in as they come; the vote that decides them is called months later. A
-     motion written here is a draft and goes nowhere until it is put to the
-     league. #}
-  <section>
-    <h2>Write a motion down</h2>
-    <p class="note">A motion written here is a draft: yours to review and
-      edit, and seen by nobody until you put it to the league. Collect them
-      whenever they come up &mdash; the vote that decides them is called in
-      the off-season.</p>
-    <form method="post" action="/admin/motions">
-      {{ motionfields(sections, 'new') }}
-      <div class="actionrow">
-        <button type="submit" class="seal">Write it down</button>
-      </div>
-    </form>
-  </section>
-
-  {# ---- the drafts ---- #}
-  <section>
-    <h2>Drafts</h2>
-
-    {% if not draft_motions %}
-      <p class="note">Nothing waiting. Anything written above appears here
-        until it is put to the league.</p>
-    {% endif %}
-
-    {% for m in draft_motions %}
-      <article class="motion">
-        <h3>{{ m.title }}</h3>
-        <p class="note">Draft &middot; written {{ m.tabled_at | league_day }}
-          by {{ m.tabled_by_name }}
-          {% if m.rules_section %}&middot; {{ m.rules_section }}{% endif %}</p>
-
-        <div class="decree">{{ m.body }}</div>
-        {% if m.reason %}<p>{{ m.reason }}</p>{% endif %}
-
-        <div class="actionrow">
-          {% if can_put %}
-            <form method="post" action="/admin/motions/act">
-              <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
-              <button type="submit" name="action" value="put" class="seal"
-                      data-confirm="Put this motion to the league? It joins the rule-change vote and the managers can see it.">Put it to the league</button>
-            </form>
-          {% endif %}
-          <form method="post" action="/admin/motions/act">
-            <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
-            <button type="submit" name="action" value="discard"
-                    class="seal quiet"
-                    data-confirm="Discard this draft? It is deleted outright, which is right for something the league was never shown.">Discard</button>
-          </form>
-        </div>
-
-        {% if not can_put %}
-          <p class="note">{% if not poll %}Call the rule-change vote below and
-            this can be put to the league.{% else %}That vote has risen, so
-            nothing more can be added to it.{% endif %}</p>
-        {% endif %}
-
-        <details>
-          <summary>Edit this draft</summary>
-          <form method="post" action="/admin/motions/edit">
-            <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
-            {{ motionfields(sections, 'd' ~ m.motion_id, m) }}
-            <div class="actionrow">
-              <button type="submit" class="seal quiet">Change the motion</button>
-            </div>
-          </form>
-        </details>
-      </article>
-    {% endfor %}
-  </section>
-
   {# ---- the window ----
      One vote for all of an off-season's rule changes. Called once, then
      everything put into it is decided together. A date per motion would ask
@@ -229,6 +154,85 @@
         </div>
       {% endif %}
     {% endif %}
+  </section>
+
+  {# ---- writing them down ----
+     Never gated, whatever the vote above is doing, because this is the part
+     that happens all year. Suggestions arrive off the site across a season
+     and get typed in as they come; the vote that decides them is called
+     months later. A motion written here is a draft and goes nowhere until
+     it is put to the league.
+
+     Below the dates rather than above them: the vote is the thing an admin
+     comes to this page to check on, and writing one down is the thing they
+     do while nothing is happening. #}
+  <section>
+    <h2>Write a motion down</h2>
+    <p class="note">A motion written here is a draft: yours to review and
+      edit, and seen by nobody until you put it to the league. Collect them
+      whenever they come up &mdash; the vote that decides them is called in
+      the off-season.</p>
+    <form method="post" action="/admin/motions">
+      {{ motionfields(sections, 'new') }}
+      <div class="actionrow">
+        <button type="submit" class="seal">Write it down</button>
+      </div>
+    </form>
+  </section>
+
+  {# ---- the drafts ---- #}
+  <section>
+    <h2>Drafts</h2>
+
+    {% if not draft_motions %}
+      <p class="note">Nothing waiting. Anything written above appears here
+        until it is put to the league.</p>
+    {% endif %}
+
+    {% for m in draft_motions %}
+      <article class="motion">
+        <h3>{{ m.title }}</h3>
+        <p class="note">Draft &middot; written {{ m.tabled_at | league_day }}
+          by {{ m.tabled_by_name }}
+          {% if m.rules_section %}&middot; {{ m.rules_section }}{% endif %}</p>
+
+        <div class="decree">{{ m.body }}</div>
+        {% if m.reason %}<p>{{ m.reason }}</p>{% endif %}
+
+        <div class="actionrow">
+          {% if can_put %}
+            <form method="post" action="/admin/motions/act">
+              <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
+              <button type="submit" name="action" value="put" class="seal"
+                      data-confirm="Put this motion to the league? It joins the rule-change vote and the managers can see it.">Put it to the league</button>
+            </form>
+          {% endif %}
+          <form method="post" action="/admin/motions/act">
+            <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
+            <button type="submit" name="action" value="discard"
+                    class="seal quiet"
+                    data-confirm="Discard this draft? It is deleted outright, which is right for something the league was never shown.">Discard</button>
+          </form>
+        </div>
+
+        {% if not can_put %}
+          <p class="note">{% if not poll %}Call the rule-change vote above
+            and this can be put to the league.{% else %}That vote has risen,
+            so nothing more can be added to it.{% endif %}</p>
+        {% endif %}
+
+        <details>
+          <summary>Edit this draft</summary>
+          <form method="post" action="/admin/motions/edit">
+            <input type="hidden" name="motion_id" value="{{ m.motion_id }}">
+            {{ motionfields(sections, 'd' ~ m.motion_id, m) }}
+            <div class="actionrow">
+              <button type="submit" class="seal quiet">Change the motion</button>
+            </div>
+          </form>
+        </details>
+      </article>
+    {% endfor %}
   </section>
 
   {# ---- what is in the vote ---- #}
