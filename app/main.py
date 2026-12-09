@@ -4209,6 +4209,21 @@ def league_calendar(request: Request, season: int = 0):
         """, (season,))
         polls = [dict(p, state=poll_state(p)) for p in polls]
 
+        # The rule-change vote, on the calendar of the season it sets the
+        # rules for. It runs in the off-season before that season, so it
+        # sorts in ahead of week one and reads as what it is: before this
+        # year started, the league changed these.
+        #
+        # Matched on effective_season rather than on dates. The window is
+        # the one thing here that deliberately belongs to a year it does not
+        # happen in, and asking "which season's rules did this decide" is
+        # the question that has an answer.
+        rulevote = query(conn, """
+            select poll_id, opens_at, closes_at, closed_at, quorum
+            from motion_polls where effective_season = %s
+        """, (season,))
+        rulevote = [dict(r, state=poll_state(r)) for r in rulevote]
+
     # Everything the year is made of, in the order it happens, as one table.
     # A section each was a heading and three lines under it, three times over,
     # for dates that all answer the same question -- when is it -- and the
@@ -4260,6 +4275,9 @@ def league_calendar(request: Request, season: int = 0):
     for p in polls:
         at(p["opens_at"], "The assembly",
            span(p["opens_at"], p["closes_at"]), p["state"])
+    for r in rulevote:
+        at(r["opens_at"], "Rule changes",
+           span(r["opens_at"], r["closes_at"]), r["state"])
 
     # What to expect, for a season that has not called one yet. The league
     # opens the assembly in the playoffs and runs it a fortnight: the Tuesday
