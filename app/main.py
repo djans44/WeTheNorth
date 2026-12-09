@@ -3678,12 +3678,17 @@ def assembly_page(request: Request, season: int = 0, msg: str = "", error: str =
         # the other three were reachable only by typing ?season= by hand.
         years = assembly_years(conn, me)
         poll = poll_for(conn, season or None)
+        # Motions are read before the honours poll is looked for, and handed
+        # to both paths out of this route. A motion belongs to the league
+        # rather than to a season, so a year with no assembly called -- or a
+        # ?season= pointing somewhere quiet -- must not hide a live vote.
+        motions = sitting_motions(conn, me)
         if not poll:
             return templates.TemplateResponse(
                 request=request, name="assembly.html",
                 context={"poll": None, "open": False, "ballots": {},
                          "crests": [], "mine": {}, "result": {},
-                         "turnout": 0, "voters": 0,
+                         "turnout": 0, "voters": 0, "motions": motions,
                          "years": years, "season": season})
 
         rows, ballots = ballot_state(conn, poll, me)
@@ -3702,7 +3707,7 @@ def assembly_page(request: Request, season: int = 0, msg: str = "", error: str =
         request=request, name="assembly.html",
         context={"poll": poll, "open": live, "state": poll_state(poll),
                  "ballots": ballots, "crests": rows, "mine": mine,
-                 "voters": voters, "seats": seats,
+                 "voters": voters, "seats": seats, "motions": motions,
                  "years": years, "season": poll["season_year"],
                  "msg": msg, "error": error})
 
@@ -3777,6 +3782,74 @@ async def assembly_vote(request: Request):
         told += " %d is still waiting on you." % goto
     return RedirectResponse(url="/assembly?season=%d&msg=%s" % (goto, quote(told)),
                             status_code=303)
+
+
+@app.post("/assembly/motion")
+async def assembly_motion_vote(request: Request):
+    """One vote each on a motion, changeable or withdrawable while it sits.
+
+    Taking a vote back deletes the row rather than storing a fourth choice.
+    Abstaining is a thing a manager says and counts toward the quorum;
+    saying nothing is the absence of that, and the two must not be the same
+    value in a column that the quorum is counted from.
+    """
+    me = request.session.get("owner_id")
+    if not me:
+        raise HTTPException(status_code=403, detail="Sign in to vote")
+    from urllib.parse import quote
+    form = await request.form()
+    motion_id = int(form["motion_id"])
+    choice = (form.get("choice") or "").strip()
+
+    def back(msg=None, error=None):
+        if error:
+            return RedirectResponse(url="/assembly?error=" + quote(error),
+                                    status_code=303)
+        return RedirectResponse(url="/assembly?msg=" + quote(msg or ""),
+                                status_code=303)
+
+    if choice not in ("for", "against", "abstain", "none"):
+        return back(error="That is not a way to vote on a motion.")
+
+    with get_db() as conn:
+        rows = query(conn, "select * from motions where motion_id = %s",
+                     (motion_id,))
+        if not rows:
+            return back(error="No such motion.")
+        m = rows[0]
+        state = motion_state(m)
+        if state != "sitting":
+            return back(error="That motion %s, so nothing more can be said "
+                              "on it." % {"scheduled": "has not opened yet",
+                                          "risen": "has risen",
+                                          "withdrawn": "was withdrawn"}
+                              .get(state, "is not sitting"))
+        ensure_motion_electors(conn, m)
+        if not query(conn, """
+            select 1 from motion_electors
+             where motion_id = %s and owner_id = %s
+        """, (motion_id, me)):
+            # The composite foreign key would refuse the insert anyway. This
+            # is here to say why rather than show a database error.
+            return back(error="Only the managers who fielded a team in %d "
+                              "vote on this motion." % elector_season(m))
+        with conn.cursor() as cur:
+            if choice == "none":
+                cur.execute("""
+                    delete from motion_votes
+                     where motion_id = %s and owner_id = %s
+                """, (motion_id, me))
+                told = "Your vote on %s is taken back." % m["title"]
+            else:
+                cur.execute("""
+                    insert into motion_votes (motion_id, owner_id, choice)
+                    values (%s, %s, %s)
+                    on conflict (motion_id, owner_id) do update
+                       set choice = excluded.choice, cast_at = now()
+                """, (motion_id, me, choice))
+                told = "You voted %s on %s." % (choice, m["title"])
+        conn.commit()
+    return back(told)
 
 
 @app.get("/assembly/proclamations", response_class=HTMLResponse)
@@ -7983,6 +8056,44 @@ def motion_tally(conn, motion_id):
                  on v.motion_id = e.motion_id and v.owner_id = e.owner_id
          where e.motion_id = %s
     """, (motion_id,))[0]
+
+
+def sitting_motions(conn, me):
+    """Motions open for votes now, with this manager's own vote and nothing
+    else about anyone else's.
+
+    No counts. A manager sees the totals once a motion rises; while it sits
+    they see only what they themselves said, so a late voter cannot read the
+    room before speaking.
+
+    Candidates are picked by not being withdrawn and then filtered through
+    motion_state rather than by a where clause on the dates. The table holds
+    a handful of rows a year, and spelling the window out in SQL would be a
+    second definition of "sitting" to disagree with poll_state -- which is
+    the bug the /admin/crests audit found.
+    """
+    out = []
+    for m in query(conn, """
+        select * from motions where withdrawn_at is null
+         order by opens_at
+    """):
+        if motion_state(m) != "sitting":
+            continue
+        ensure_motion_electors(conn, m)
+        elector, mine = False, None
+        if me:
+            elector = bool(query(conn, """
+                select 1 from motion_electors
+                 where motion_id = %s and owner_id = %s
+            """, (m["motion_id"], me)))
+            said = query(conn, """
+                select choice from motion_votes
+                 where motion_id = %s and owner_id = %s
+            """, (m["motion_id"], me))
+            mine = said[0]["choice"] if said else None
+        out.append({"m": m, "elector": elector, "mine": mine,
+                    "season": elector_season(m)})
+    return out
 
 
 def motion_verdict(votes_for, votes_against, votes_abstain, quorum):
