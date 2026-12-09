@@ -7526,6 +7526,95 @@ def final_week(conn, season):
     return rows[0]["week"] if rows and rows[0]["week"] else None
 
 
+# The seven anchors on /rules, which is every entry its .sectionnav rail
+# has and as many as the rail survives. A motion names the section it
+# touches so a carried change can be noted inside it; the backlog records
+# that an eighth rail entry breaks the page, which is why the note goes in
+# the section rather than in the rail.
+RULES_SECTIONS = ("league", "playoffs", "keepers", "draft", "rivalries",
+                  "crests", "joining")
+
+
+def offseason_bounds(conn):
+    """When a rule change may be put to the league.
+
+    Returns (begun, ends_at, latest_season): whether the off-season has
+    started, when it ends or None if nothing bounds it yet, and the season
+    the league has just played.
+
+    Rule changes happen only in the off-season and always take effect from
+    the next season, so the window a motion sits in has to fall inside it.
+
+    It begins when the latest season played has a scored championship, which
+    is the marker final_week reads and means the same thing: that season is
+    over. It ends at the following season's week one Sunday. That row often
+    does not exist yet -- it is created when somebody sets the next season up
+    -- and until it does the off-season has no end, which is fine and is why
+    ends_at is nullable rather than a date far in the future.
+
+    The season played is found by asking which championship has a score, not
+    by taking max(season_year). Those differ exactly when it matters: setting
+    up next season creates its row mid-off-season, and keying off the highest
+    year would then demand a championship a year away and refuse every motion
+    during the one window motions are for. It also gives the right answer
+    mid-season, where the newest scored championship is last year's and the
+    off-season has long since ended.
+    """
+    played = query(conn, """
+        select max(season_year) as y from matchups
+        where game_type = 'championship'
+          and team_a_points is not null and team_b_points is not null
+    """)[0]["y"]
+    if played is None:
+        return False, None, None
+    nxt = query(conn, """
+        select week_one_sunday from seasons where season_year = %s
+    """, (played + 1,))
+    ends = nxt[0]["week_one_sunday"] if nxt else None
+    return True, ends, played
+
+
+def offseason_problems(conn, opens, closes):
+    """Why this voting window is not in the off-season, as sentences.
+
+    Empty means it is allowed. Asked both when a motion is tabled and again
+    when it opens, because a window tabled legally in January is not
+    necessarily legal once somebody enters next season's week one Sunday.
+
+    Says which of the two bounds it broke rather than one refusal covering
+    both, in the style the keeper windows use -- a sentence an admin can act
+    on, not "invalid dates".
+    """
+    begun, ends, played = offseason_bounds(conn)
+    problems = []
+    if not begun:
+        return ["No season has a scored championship yet, so there is no "
+                "off-season to change the rules in."]
+    if ends is not None:
+        # Compared in league time. The stored value is a date, and week one
+        # Sunday means that whole day is already the season.
+        start_of_week_one = datetime.datetime.combine(
+            ends, datetime.time.min, tzinfo=LEAGUE_TZ)
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if now >= start_of_week_one:
+            # Said separately from the clause below, because "rise before a
+            # date in September" reads as a scheduling nit when the real
+            # answer is that this off-season is spent. Reached mid-season,
+            # when the newest scored championship is last year's.
+            problems.append(
+                f"The off-season ended when {played + 1} began on "
+                f"{day_month(ends)}. Rule changes are made between the "
+                f"final and the first Sunday of the next season, so the "
+                f"next chance is after the {played + 1} championship.")
+        elif closes >= start_of_week_one:
+            problems.append(
+                f"The vote has to rise before week one of {played + 1}, "
+                f"which is {day_month(ends)}. A rule adopted after the "
+                "season has started would be changing the rules of a season "
+                "in progress.")
+    return problems
+
+
 def summary_exists(conn, season, week):
     return bool(query(conn, """
         select 1 from summaries

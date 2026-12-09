@@ -114,7 +114,13 @@ carries it." The admin decides. Do not auto-rise.
 
 ## Schema
 
-Next free migration number (063 at the time of writing).
+**Applied as migration 065.** The tables below exist; what follows them --
+the pages, the voting, the badge -- does not. The DDL here was written
+against `serial` and `int`; the migration uses identity columns and
+`integer`, which is what the migrations since 050 use. It also adds
+both-or-neither checks on the withdrawn, proclaimed and written-in pairs,
+for the same reason `summary_attempts` has one: a half-written row is a row
+that cannot be read.
 
 ```sql
 create table motions (
