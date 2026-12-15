@@ -153,6 +153,26 @@
         <button type="submit" class="seal">Save week {{ week }}</button>
       </div>
     </form>
+
+    {# The backup. Saving the week before draws this one on its own, so the
+       button is only offered when that has not happened: a playoff week with
+       no fixtures in it. Drawing never overwrites, so there is nothing here
+       to press by mistake once the week exists. #}
+    {% set drawn = filled | selectattr('week', 'equalto', week) | list %}
+    {% if week in (15, 16, 17) and not drawn %}
+      <form method="post" action="/admin/scores/draw">
+        <input type="hidden" name="season" value="{{ season }}">
+        <input type="hidden" name="week" value="{{ week }}">
+        <input type="hidden" name="mode" value="{{ mode }}">
+        <p class="note">Week {{ week }} has no fixtures. It is normally drawn
+          when week {{ week - 1 }} is saved; this draws it from the results
+          of week {{ week - 1 }} now.</p>
+        <div class="actionrow">
+          <button type="submit" class="seal"
+                  data-confirm="Draw week {{ week }} from the week {{ week - 1 }} results?">Draw week {{ week }}</button>
+        </div>
+      </form>
+    {% endif %}
   </section>
   {% endif %}
 

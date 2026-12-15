@@ -2902,6 +2902,186 @@ async def save_plan(request: Request):
         url=f"/keepers?season={season}&owner={target}&msg=" + quote("Plan saved"), status_code=303)
 
 
+# Which week each playoff week is drawn from. Week fifteen comes out of the
+# finished regular season, and each week after it out of the one before.
+PLAYOFF_FROM = {15: 14, 16: 15, 17: 16}
+
+
+def playoff_field(conn, season):
+    """The six who made it, seeded, and the six who did not, in order.
+
+    The rule on /rules: top four on record with points for breaking ties,
+    then the two remaining teams with the most points for whatever their
+    record. The second half is the unusual part and it is why this cannot be
+    the first six rows of the table -- a team can miss on record and get in
+    on points.
+
+    Checked against what was actually played: this derivation picks the same
+    two bye teams as 2022, 2023, 2024 and 2025 each did.
+
+    Returns (field, missed) as lists of rows, field in seed order 1-6 and
+    missed in finishing order, which is places 7-12.
+    """
+    rows = query(conn, standings.TABLE_AFTER_WEEK,
+                 {"y": season, "w": honours.REGULAR_WEEKS})
+    top4 = rows[:4]
+    rest = sorted(rows[4:], key=lambda r: -float(r["points_for"]))
+    field = top4 + rest[:2]
+    chosen = {r["team_id"] for r in field}
+    missed = [r for r in rows if r["team_id"] not in chosen]
+    return field, missed
+
+
+def _bracket_pairs(alive):
+    """Re-seeded pairings: best against worst, and the middle two meet.
+
+    The league re-seeds rather than holding bracket position, and the two
+    rules only differ when an underdog wins -- which is the year it matters.
+    In 2023 Tom came sixth, beat the third seed, and then played the first
+    seed rather than the 4v5 winner. Tested against all four completed
+    seasons, on both sides of the draw: re-seeding matches every one, a
+    fixed bracket fails 2023.
+
+    alive is in seed order. Returns [(better, worse), (better, worse)].
+    """
+    return [(alive[0], alive[3]), (alive[1], alive[2])]
+
+
+def _won_lost(game):
+    """(winner, loser) of a played game, or (team, None) for a bye."""
+    if game["team_b_id"] is None:
+        return game["team_a_id"], None
+    a, b = float(game["team_a_points"]), float(game["team_b_points"])
+    if a > b:
+        return game["team_a_id"], game["team_b_id"]
+    return game["team_b_id"], game["team_a_id"]
+
+
+def _playoff_source(conn, season, week):
+    """The games week N is drawn from, or a sentence saying why it cannot be.
+
+    A week is only drawable once every game it depends on has a score. A
+    half-scored quarterfinal would otherwise seed a semifinal off whoever
+    happened to be ahead.
+    """
+    from_week = PLAYOFF_FROM[week]
+    games = query(conn, """
+        select matchup_id, game_type, team_a_id, team_b_id,
+               team_a_points, team_b_points
+          from matchups
+         where season_year = %s and week = %s
+         order by matchup_id
+    """, (season, from_week))
+    if not games:
+        return None, ("Week %d has no fixtures, so week %d cannot be drawn "
+                      "from it." % (from_week, week))
+    unscored = [g for g in games
+                if g["team_a_points"] is None
+                or (g["team_b_id"] is not None and g["team_b_points"] is None)]
+    if unscored:
+        return None, ("Week %d is not finished -- %d game%s still without a score."
+                      % (from_week, len(unscored),
+                         "" if len(unscored) == 1 else "s"))
+    return games, None
+
+
+def generate_playoff_week(conn, season, week):
+    """Draw week 15, 16 or 17 from what has been played. Returns (made, why).
+
+    made is the list of rows written, why a sentence when nothing was. It
+    never overwrites: a week that already has fixtures is left alone, because
+    the scores in it would go with them.
+
+    Everything here follows what the league has actually done for four
+    seasons rather than what a bracket usually does -- see _bracket_pairs.
+    """
+    if week not in PLAYOFF_FROM:
+        return [], "Week %s is not a playoff week." % week
+    if query(conn, """
+        select 1 from matchups where season_year = %s and week = %s limit 1
+    """, (season, week)):
+        return [], ("Week %d already has fixtures. Clear them on the scores "
+                    "page first if they need redrawing." % week)
+
+    games, why = _playoff_source(conn, season, week)
+    if why:
+        return [], why
+
+    rows = []
+    if week == 15:
+        field, missed = playoff_field(conn, season)
+        if len(field) < 6 or len(missed) < 6:
+            return [], "The season does not have twelve teams to draw from."
+        seeds = [r["team_id"] for r in field]
+        places = [r["team_id"] for r in missed]
+        # Seeds one and two sit out the first round; three plays six and four
+        # plays five. The consolation side is the same shape one place down:
+        # seventh and eighth sit out, ninth plays twelfth, tenth plays
+        # eleventh.
+        rows += [("quarterfinal", seeds[0], None),
+                 ("quarterfinal", seeds[1], None),
+                 ("quarterfinal", seeds[2], seeds[5]),
+                 ("quarterfinal", seeds[3], seeds[4]),
+                 ("consolation", places[0], None),
+                 ("consolation", places[1], None),
+                 ("consolation", places[2], places[5]),
+                 ("consolation", places[3], places[4])]
+
+    elif week == 16:
+        field, missed = playoff_field(conn, season)
+        seed_of = {r["team_id"]: i for i, r in enumerate(field)}
+        place_of = {r["team_id"]: i for i, r in enumerate(missed)}
+
+        def side(kind, order):
+            byes = [g["team_a_id"] for g in games
+                    if g["game_type"] == kind and g["team_b_id"] is None]
+            played = [_won_lost(g) for g in games
+                      if g["game_type"] == kind and g["team_b_id"]]
+            alive = sorted(byes + [w for w, _ in played],
+                           key=lambda tid: order.get(tid, 99))
+            return alive, [l for _, l in played]
+
+        alive, out = side("quarterfinal", seed_of)
+        if len(alive) != 4 or len(out) != 2:
+            return [], ("Week %d does not have the four-and-two shape week 16 "
+                        "is drawn from." % PLAYOFF_FROM[week])
+        rows += [("semifinal",) + pair for pair in _bracket_pairs(alive)]
+        rows.append(("fifth_place", out[0], out[1]))
+
+        alive, out = side("consolation", place_of)
+        rows += [("consolation",) + pair for pair in _bracket_pairs(alive)]
+        rows.append(("eleventh_place", out[0], out[1]))
+
+    else:  # 17
+        def outcome(kind):
+            return [_won_lost(g) for g in games if g["game_type"] == kind]
+        semis = outcome("semifinal")
+        cons = outcome("consolation")
+        if len(semis) != 2 or len(cons) != 2:
+            return [], ("Week %d does not have the two semifinals and two "
+                        "consolation games week 17 is drawn from."
+                        % PLAYOFF_FROM[week])
+        rows += [("championship", semis[0][0], semis[1][0]),
+                 ("third_place", semis[0][1], semis[1][1]),
+                 ("seventh_place", cons[0][0], cons[1][0]),
+                 ("ninth_place", cons[0][1], cons[1][1])]
+
+    # team_a_id < team_b_id is a check constraint: the sides are not home and
+    # away and the table says so by refusing to record an order.
+    prepared = []
+    for kind, a, b in rows:
+        if b is not None and b < a:
+            a, b = b, a
+        prepared.append((season, week, kind, a, b))
+    with conn.cursor() as cur:
+        cur.executemany("""
+            insert into matchups (season_year, week, game_type,
+                                  team_a_id, team_b_id)
+            values (%s, %s, %s, %s, %s)
+        """, prepared)
+    return prepared, None
+
+
 LAYOUTS = {
     "regular":      ["regular"] * 6,
     "quarterfinal": ["quarterfinal"] * 4 + ["consolation"] * 4,
@@ -3206,6 +3386,30 @@ async def admin_scores_save(request: Request):
         # suspect whether or not the call succeeded.
         bust_owner_caches()
 
+    # Draw the next playoff week, before the account is written rather than
+    # after. Saving week 14 settles who is in and who has a bye, 15 settles
+    # the semifinals, 16 settles the final -- and each of those is the first
+    # thing anybody asks after the scores. A recap written before the draw
+    # could not mention it.
+    #
+    # Never overwrites, never raises. generate_playoff_week leaves a week
+    # that already has fixtures alone, and a draw that cannot be made comes
+    # back as a sentence in the log. The scores are committed above and
+    # nothing here may risk them.
+    drew = ""
+    if week in PLAYOFF_FROM.values():
+        try:
+            with get_db() as conn:
+                made, why = generate_playoff_week(conn, season, week + 1)
+                if made:
+                    conn.commit()
+                    drew = ", week %d drawn" % (week + 1)
+                elif why:
+                    log.info("week %d not drawn for %s: %s",
+                             week + 1, season, why)
+        except Exception:
+            log.exception("could not draw week %d for %s", week + 1, season)
+
     # The week's account, if this is the save that completed the week. Runs
     # off the request thread and is allowed to fail quietly -- see
     # queue_week_summary. Nothing here can lose the scores, which are
@@ -3224,6 +3428,7 @@ async def admin_scores_save(request: Request):
     told = "Saved %d matchup%s" % (len(prepared), "" if len(prepared) == 1 else "s")
     if losing:
         told += ", %d removed" % len(losing)
+    told += drew
     url = (f"/admin/scores?season={season}&week={week}&mode={mode}"
            f"&msg={quote(told + '.')}")
     if crested == "failed":
@@ -9203,6 +9408,40 @@ def _scores_url(season, week, mode="", msg="", error=""):
     if error:
         url += "&error=" + quote(error)
     return url + "#account"
+
+
+@app.post("/admin/scores/draw")
+async def admin_scores_draw(request: Request):
+    """Draw a playoff week by hand.
+
+    The backup. Saving the week before draws the next one automatically, and
+    this is here for when that did not happen -- a save that failed halfway,
+    a bracket cleared to be redrawn, or a season whose playoff weeks were
+    imported before any of this existed.
+
+    It is the same function the save calls, so the two cannot disagree about
+    what the bracket is.
+    """
+    if not request.session.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Admins only")
+    from urllib.parse import quote
+    form = await request.form()
+    season = int(form["season"])
+    week = int(form["week"])
+    mode = form.get("mode") or "quarterfinal"
+
+    with get_db() as conn:
+        made, why = generate_playoff_week(conn, season, week)
+        if made:
+            conn.commit()
+    back = f"/admin/scores?season={season}&week={week}&mode={mode}"
+    if why:
+        return RedirectResponse(back + "&error=" + quote(why), status_code=303)
+    return RedirectResponse(
+        back + "&msg=" + quote("Week %d drawn: %d game%s."
+                               % (week, len(made),
+                                  "" if len(made) == 1 else "s")),
+        status_code=303)
 
 
 @app.post("/admin/scores/summary")
