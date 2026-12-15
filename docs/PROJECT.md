@@ -292,6 +292,16 @@ would eventually authenticate with a token Yahoo has thrown away. A refresh
 that returns none leaves the stored one standing. See `app/yahoo.py` and
 `/admin/yahoo`.
 
+**Nothing reads from Yahoo yet, and as of 15 December 2026 nothing can.**
+Consent works and tokens are stored, but every fantasy endpoint answers 403
+— *"This application is not authorized to perform this action"* — including
+`game/nfl`, which takes no user data, so it is the application being refused
+rather than the token. Ticking "Fantasy Sports read" when registering an app
+registers the permission; it does not grant API access, which is what the
+review at `sports.yahoo.com/developer` is for. An application was submitted
+and the outcome is not yet known. Do not take a stored connection as proof
+the API answers.
+
 **`summary_attempts`** — one row per call. `started_at` and `finished_at`
 separately, so a row with no finish says the process went away mid-call;
 `source` says which door it came through; `calls` says how many
