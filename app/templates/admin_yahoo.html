@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% from "macros.html" import leaf %}
+{% block title %}Yahoo | We the North{% endblock %}
+
+{% block content %}
+<div class="page">
+  <header class="page-head tight stuck">
+    <h1>{{ leaf(20) }}Yahoo</h1>
+    <a class="to-top" href="#top">Top</a>
+  </header>
+
+  <section>
+    <h2>The connection</h2>
+
+    {% if not yahoo.configured and not yahoo.connected %}
+      {# The secret lives only in Render, so a laptop sees this. Said rather
+         than offering a button that cannot work. #}
+      <p class="note">This deployment has no <b>YAHOO_CLIENT_ID</b> or
+        <b>YAHOO_CLIENT_SECRET</b>, so it cannot ask Yahoo for anything. They
+        belong in Render's environment, and deliberately not in a local
+        <code>.env</code> &mdash; connecting and refreshing happen in
+        production, and everywhere else reads the stored token.</p>
+
+    {% elif not yahoo.connected %}
+      <p class="note">Not connected. Yahoo's fantasy API needs a one-time
+        consent, after which the league's scores, transactions and weekly
+        rosters can be read without anybody signing in again. Read-only: the
+        permission granted is Fantasy Sports read, so nothing here can change
+        a roster or make a trade.</p>
+      <p class="note">Yahoo will send you back to
+        <code>{{ redirect }}</code>, which has to match what is registered on
+        the Yahoo app exactly.</p>
+      <form method="post" action="/admin/yahoo">
+        <input type="hidden" name="action" value="connect">
+        <div class="actionrow">
+          <button type="submit" class="seal">Connect to Yahoo</button>
+        </div>
+      </form>
+
+    {% else %}
+      {% if yahoo.expired %}
+        <p class="draftstate none">
+          <b>Connected, token expired</b>
+          <span class="sub">It expired {{ yahoo.expires_at | league_clock }}.
+            Renewing needs the secret, so it happens here.</span>
+        </p>
+      {% else %}
+        <p class="draftstate live">
+          <b>Connected</b>
+          <span class="sub">The access token lasts until
+            {{ yahoo.expires_at | league_clock }} and renews itself when
+            something needs it.</span>
+        </p>
+      {% endif %}
+
+      <p class="note">Consented {{ yahoo.connected_at | league_day }}{% if
+        yahoo.by_name %} by {{ yahoo.by_name }}{% endif %}{% if
+        yahoo.refreshed_at %} &middot; last renewed
+        {{ yahoo.refreshed_at | league_clock }}{% endif %}{% if yahoo.guid %}
+        &middot; Yahoo account {{ yahoo.guid[:8] }}&hellip;{% endif %}</p>
+
+      <div class="actionrow">
+        <form method="post" action="/admin/yahoo">
+          <input type="hidden" name="action" value="refresh">
+          <button type="submit" class="seal quiet">Renew the token</button>
+        </form>
+        <form method="post" action="/admin/yahoo">
+          <input type="hidden" name="action" value="forget">
+          <button type="submit" class="seal quiet"
+                  data-confirm="Forget this connection? The stored tokens are deleted and the league will need consenting again. Nothing is revoked at Yahoo's end -- do that in your Yahoo account settings.">Forget it</button>
+        </form>
+      </div>
+    {% endif %}
+  </section>
+
+  <section>
+    <h2>What this is for</h2>
+    <p>Three things the league currently enters by hand, and one it has never
+      had at all:</p>
+    <ul class="ruleset">
+      <li><b>Scores</b> &mdash; the weekly scoreboard, rather than typing
+        twelve numbers.</li>
+      <li><b>Transactions</b> &mdash; adds, drops and trades with the type of
+        each, which is what the keeper cost basis turns on.</li>
+      <li><b>Draft results</b> &mdash; the round each player went in.</li>
+      <li><b>Weekly rosters with each player's points</b> &mdash; who was
+        started and what they scored. The league has never kept this, which
+        is why a matchup account is one of the two summary kinds that cannot
+        be written.</li>
+    </ul>
+    <p class="note">None of it is wired up yet. The first thing to settle is
+      whether the per-player points Yahoo returns add up to the team scores
+      already stored &mdash; five seasons of them, every game an independent
+      check.</p>
+  </section>
+</div>
+{% endblock %}

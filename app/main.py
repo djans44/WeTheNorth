@@ -5,6 +5,7 @@ import hmac
 import logging
 import os
 import pathlib
+import secrets
 import threading
 import time
 from zoneinfo import ZoneInfo
@@ -22,6 +23,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from app import adp as adprules
 from app import crests as crestrules
 from app import honours
+from app import yahoo as yahooapi
 from app import rosterpaste
 from app import rosters as rosterrules
 from app import standings
@@ -5813,6 +5815,124 @@ async def admin_motions_act(request: Request):
             return _motions_back(error="No such action.")
 
     return _motions_back(told)
+
+
+@app.get("/admin/yahoo", response_class=HTMLResponse)
+def admin_yahoo(request: Request, msg: str = "", error: str = ""):
+    """The league's Yahoo connection: connect it, see it, refresh it.
+
+    Yahoo's fantasy API needs OAuth2 where Sleeper's needs nothing, so there
+    has to be a page where somebody consents once and a token is kept. This
+    is that page and it does nothing else -- pulling scores and rosters is
+    work for whatever reads them.
+    """
+    if not request.session.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Admins only")
+    with get_db() as conn:
+        state = yahooapi.state(conn)
+        if state.get("connected_by"):
+            rows = query(conn, """
+                select username from owners where owner_id = %s
+            """, (state["connected_by"],))
+            state["by_name"] = rows[0]["username"] if rows else None
+    return templates.TemplateResponse(
+        request=request, name="admin_yahoo.html",
+        context={"yahoo": state, "redirect": yahooapi.REDIRECT,
+                 "msg": msg, "error": error})
+
+
+@app.post("/admin/yahoo")
+async def admin_yahoo_act(request: Request):
+    """Start the consent, or refresh, or forget the connection."""
+    if not request.session.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Admins only")
+    from urllib.parse import quote
+    form = await request.form()
+    doing = form.get("action")
+
+    if doing == "connect":
+        if not yahooapi.configured():
+            return RedirectResponse(
+                url="/admin/yahoo?error=" + quote(
+                    "This deployment has no YAHOO_CLIENT_ID and "
+                    "YAHOO_CLIENT_SECRET, so it cannot ask Yahoo for "
+                    "anything. They live in Render's environment."),
+                status_code=303)
+        # A one-time value checked when Yahoo sends the browser back. Without
+        # it the callback would take an authorization code from anywhere, and
+        # a link in an email could attach somebody else's Yahoo account to
+        # this league.
+        nonce = secrets.token_urlsafe(24)
+        request.session["yahoo_state"] = nonce
+        return RedirectResponse(url=yahooapi.consent_url(nonce),
+                                status_code=303)
+
+    if doing == "refresh":
+        try:
+            with get_db() as conn:
+                yahooapi.refresh(conn)
+                conn.commit()
+        except yahooapi.YahooError as e:
+            return RedirectResponse(
+                url="/admin/yahoo?error=" + quote(str(e)), status_code=303)
+        return RedirectResponse(
+            url="/admin/yahoo?msg=" + quote("The access token is renewed."),
+            status_code=303)
+
+    if doing == "forget":
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("delete from yahoo_auth")
+            conn.commit()
+        return RedirectResponse(
+            url="/admin/yahoo?msg=" + quote(
+                "The connection is forgotten. Nothing is revoked at Yahoo's "
+                "end -- do that in your Yahoo account settings."),
+            status_code=303)
+
+    return RedirectResponse(url="/admin/yahoo?error=" +
+                            quote("No such action."), status_code=303)
+
+
+@app.get("/yahoo/callback", response_class=HTMLResponse)
+def yahoo_callback(request: Request, code: str = "", state: str = "",
+                   error: str = ""):
+    """Where Yahoo sends the browser back after consent.
+
+    Not public. The browser arriving here is the one that left, so it still
+    carries the admin session -- and a callback that did not check would
+    accept a code from anybody who could make this request.
+    """
+    if not request.session.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Admins only")
+    from urllib.parse import quote
+    expected = request.session.pop("yahoo_state", None)
+    if error:
+        return RedirectResponse(
+            url="/admin/yahoo?error=" + quote("Yahoo said: " + error),
+            status_code=303)
+    if not code:
+        return RedirectResponse(
+            url="/admin/yahoo?error=" + quote("Yahoo sent no code back."),
+            status_code=303)
+    if not expected or not state or not hmac.compare_digest(state, expected):
+        # Either this did not start on the page, or it started twice and the
+        # first one is being replayed. Both mean not trusting the code.
+        return RedirectResponse(
+            url="/admin/yahoo?error=" + quote(
+                "That did not start from this page, so the code was not "
+                "used. Press Connect and consent again."),
+            status_code=303)
+    try:
+        with get_db() as conn:
+            yahooapi.connect(conn, code, request.session.get("owner_id"))
+            conn.commit()
+    except yahooapi.YahooError as e:
+        return RedirectResponse(url="/admin/yahoo?error=" + quote(str(e)),
+                                status_code=303)
+    return RedirectResponse(
+        url="/admin/yahoo?msg=" + quote("Yahoo is connected."),
+        status_code=303)
 
 
 @app.get("/awake")

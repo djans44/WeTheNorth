@@ -272,6 +272,26 @@ memory because a deploy restarts the process at any time -- and until
 December 2026 fifteen idle minutes did too, so a dict was forgotten on the
 first quiet quarter of an hour.
 
+**`yahoo_auth`** — the league's Yahoo connection, one row or none, with
+`only_one` as a primary key that can only hold `true` so a second row is
+refused rather than becoming a second answer to "which token do we use".
+
+Yahoo's fantasy API needs OAuth2 where Sleeper's needs nothing, which is most
+of the cost of staying on Yahoo. The refresh token has to outlive the
+process, so it lives here for the same reason retries live in `summary_jobs`:
+Render restarts on every deploy and the filesystem goes with it. The access
+token and `expires_at` sit beside it on purpose — refreshing needs
+`YAHOO_CLIENT_SECRET`, which is in Render's environment and deliberately not
+in a local `.env`, so production refreshes while anything else with database
+access reads a live token and makes read-only calls without the secret
+existing on that machine.
+
+`refresh_token` is replaced on any refresh that returns a new one. Yahoo
+revokes the old one when it issues a replacement, so keeping the original
+would eventually authenticate with a token Yahoo has thrown away. A refresh
+that returns none leaves the stored one standing. See `app/yahoo.py` and
+`/admin/yahoo`.
+
 **`summary_attempts`** — one row per call. `started_at` and `finished_at`
 separately, so a row with no finish says the process went away mid-call;
 `source` says which door it came through; `calls` says how many
