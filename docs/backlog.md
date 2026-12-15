@@ -447,8 +447,8 @@ badge counting the assemblies sitting that a manager has not spoken at, and
 Assembly admin to call one, watch the ballot, rise it and proclaim what it
 decided. No nomination round in the end -- the candidates are already known,
 so the ballot is built from the season: the twelve team names, each side of
-each trade, every defeat by ten points or fewer, and every late pick still
-held at the close.
+each trade, every defeat by four points or fewer, and every late pick
+still held at the close.
 
 Two of the four ballots grow while the assembly sits, so a vote records how
 many candidates it was cast against; a manager is told when there are more to

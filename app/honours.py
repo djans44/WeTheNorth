@@ -18,10 +18,18 @@ Nothing here writes. It reads a season and returns the four ballots.
 """
 
 # The margin under which a defeat is close enough to have been undeserved.
-# Ten points is the league's own sense of it; the whole season is 102 games
-# and around a quarter of them come in under this, which is a ballot rather
-# than a list.
-CLOSE = 10
+#
+# Ten to begin with, which put about a quarter of the season's 102 games on
+# the ballot -- nineteen to twenty-seven a year, which is a survey of close
+# games rather than a shortlist of gutting ones. Four is the league's own
+# sense of it now: seven to fifteen a year across 2022-2025, about an eighth
+# of the games, and in a league averaging 124 points a game four of them is
+# some three per cent of a score.
+#
+# Not to be confused with RIVAL_CLOSE_MARGIN in main.py, which is also ten
+# and weights a close game when rivalries are drawn. Different rule, and
+# this change does not touch it.
+CLOSE = 4
 
 # Where the late rounds begin. Ten of thirteen, so the last four.
 LATE_FROM = 10
@@ -204,7 +212,7 @@ def trades(q, season):
 
 
 def beats(q, season):
-    """The Red Week. Every defeat by ten points or fewer, closest first.
+    """The Red Week. Every defeat by four points or fewer, closest first.
 
     The crest belongs to the loser, so the loser is the candidate. The week
     and whether the two were rivals are part of the story -- losing by two to

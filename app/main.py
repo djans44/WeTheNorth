@@ -3690,7 +3690,7 @@ def assembly_page(request: Request, season: int = 0, msg: str = "", error: str =
     One ballot, four questions, one vote each. The ballots are built from the
     season rather than nominated, because the candidates are already known:
     the twelve team names, the twelve managers, each side of each trade, and
-    every defeat by ten points or fewer.
+    every defeat by four points or fewer.
     """
     me = request.session.get("owner_id")
     with get_db() as conn:
@@ -4982,7 +4982,7 @@ def admin_crests(request: Request, season: int = 0):
             "best_team_name": "needs the season's teams",
             "draft_day": "needs the regular season complete, through week 14",
             "trade_of_year": "needs a trade to have happened",
-            "worst_beat": "needs a game decided by ten points or fewer",
+            "worst_beat": "needs a game decided by four points or fewer",
         }
         nominees = [{"name": r["name"], "count": len(live.get(r["code"], [])),
                      "waiting": WAITING.get(r["code"], "nothing yet"),
