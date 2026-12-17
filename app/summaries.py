@@ -738,9 +738,12 @@ def _season_so_far(q, season, week, runs_now):
     # Who leads each weekly crest, and only where somebody does. Tallying
     # every manager who has taken one twice gave nineteen lines by week
     # fourteen, which is the table this whole approach exists to avoid.
-    # Favoured by the Gods in particular goes to half the league every year,
-    # so a five-way tie on three apiece is noise and is dropped; two names
-    # sharing a lead is still a story and is kept.
+    # Put to the Sword and The Week's Banner go out every week by
+    # definition, so a four-way tie on two apiece is noise and is dropped;
+    # two names sharing a lead is still a story and is kept. Favoured by the
+    # Gods used to be the worst of these, going to half the league every
+    # year, and is not any more -- it wants a close game as well as a
+    # shortfall now and lands three to eight times a season.
     tallies = {}
     for r in q("""
         select o.username, cr.name, cr.sort_order, count(*) as n
@@ -1041,7 +1044,7 @@ def week_facts(q, season, week):
     # Everything else gets how often it has gone out, because for those
     # rarity is what separates a thing worth a sentence from a thing that
     # happens every week. Spared by Inches once all year is a story; the
-    # fourth Favoured by the Gods is a Sunday.
+    # fourteenth Put to the Sword is a Sunday.
     facts["crests_settled_this_week"] = [
         _crest_line(r, standing.get(r["code"]) or (" (%s this season)"
                     % ("the first time this crest has gone out"
@@ -1206,10 +1209,10 @@ where they belong.
 The crests a week settled are something to choose from, not a list to be
 cleared. Each says how often it has gone out this season, which is the whole
 reason for telling you. The first Spared by Inches of the year is worth a
-sentence. Favoured by the Gods has gone out two dozen times by the end of a
-season, so three of them in one week is one observation rather than three,
-and a clause is generous. A crest nobody will remember by Tuesday does not
-need a sentence on Sunday.
+sentence. Put to the Sword goes out every single week by definition, so it
+is a clause at most unless the margin itself is the story. A crest nobody
+will remember by Tuesday does not need a sentence on Sunday, and one that
+has gone out twice all year has earned more than a clause.
 
 The second job is what it has done to the season. Who moved, who is running
 out of weeks, who is quietly fine. A league table is only interesting as a

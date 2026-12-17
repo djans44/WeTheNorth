@@ -32,6 +32,23 @@ import collections
 STREAK = 5              # consecutive results for The Unbroken / Winter Has Come
 WHISKER = 1.00          # margin under which a game is won or lost by inches
 ROBBED_BY = 20.0        # projected to win by this much, and lost
+# Favoured by the Gods wants both halves: fell this far short of its own
+# projection, and the game was close enough for that to have mattered.
+#
+# It used to be any shortfall at all in a win, which went out 14 to 32 times
+# a season -- more than twice as often in 2022 as in 2023 under an identical
+# rule, so it meant "a bit lucky" one year and "notably lucky" the next. The
+# week 13 account of 2026 called it too common to earn a raised brow, which
+# is a crest telling you to change it. Ten per cent and fifteen points gives
+# three to eight a season, about one a fortnight.
+#
+# A percentage rather than a figure because a shortfall is worth more against
+# a smaller projection: missing by thirteen when you were projected ninety-
+# five is a worse afternoon than missing by thirteen when projected a hundred
+# and thirty. The close-game half is the point of the pair -- underperforming
+# by twenty and winning by fifty is a mismatch, not luck.
+SHORT_BY = 10.0         # per cent under its own projection, in a win
+STILL_CLOSE = 15.0      # and won by no more than this
 RIVAL_MEETINGS = 4      # minimum meetings before Bane of Their Rival counts
 RECORD_SEASONS = 2      # minimum seasons before The Ever-Victorious counts
 CAPTAIN_RUN = 2         # wins in a row to be Captain of the Kingsguard
@@ -165,11 +182,18 @@ def weekly(conn, seasons):
                 if g["margin"] < WHISKER:
                     out["nailbiter"].append(
                         (g["owner_id"], y, wk, f"won by {g['margin']:.2f}", 0))
-                # Won while falling short of their own projection.
-                if g["projected"] is not None and g["points_for"] < g["projected"]:
-                    out["lucky_win"].append(
-                        (g["owner_id"], y, wk,
-                         f"{g['projected'] - g['points_for']:.2f} under projection", 0))
+                # Won while falling short of its own projection, in a game
+                # close enough that the shortfall nearly cost it. Both halves
+                # are said in the detail, because either alone reads as a
+                # different crest -- see SHORT_BY.
+                if g["projected"]:
+                    short = g["projected"] - g["points_for"]
+                    pct = short / g["projected"] * 100
+                    if pct >= SHORT_BY and g["margin"] <= STILL_CLOSE:
+                        out["lucky_win"].append(
+                            (g["owner_id"], y, wk,
+                             f"{pct:.1f}% under projection, won by "
+                             f"{g['margin']:.2f}", 0))
 
             for g in played:
                 if g["result"] == "W" or g["projected"] is None:
