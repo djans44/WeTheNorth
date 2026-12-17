@@ -1502,18 +1502,21 @@ def season(request: Request, year: int, week: str | None = None):
         # Scheduled regular season games per team, so the clinch test knows
         # how many are left. Counted from matchups rather than assuming 14,
         # so a half-built schedule does not make everyone look eliminated.
-        remaining = {r["team_id"]: r["left"] for r in query(conn, """
+        scheduled = {r["team_id"]: r["games"] for r in query(conn, """
             select t.team_id,
                    count(m.matchup_id) filter (where m.game_type = 'regular')
-                     - (s.wins + s.losses + coalesce(s.ties, 0)) as left
+                     as games
             from teams t
-            join team_season_stats s on s.team_id = t.team_id
             left join matchups m
               on m.season_year = t.season_year
              and (m.team_a_id = t.team_id or m.team_b_id = t.team_id)
             where t.season_year = %s
-            group by t.team_id, s.wins, s.losses, s.ties
+            group by t.team_id
         """, (year,))}
+        remaining = {r["team_id"]: scheduled.get(r["team_id"], 0)
+                                   - (r["wins"] + r["losses"]
+                                      + (r["ties"] or 0))
+                     for r in standings}
         games = query(conn, """
             select m.week, m.game_type,
                    ta.team_name as team_a, oa.username as owner_a,
@@ -1702,16 +1705,24 @@ def season(request: Request, year: int, week: str | None = None):
         if state in ("preview", "regular"):
             standings = standings_after(conn, year, shown)
             counted = max((w for w in played if w <= shown), default=None)
-            # Seed marks belong to a race still being run, so they go on the
-            # table that is that race: a season still going, opened on the
-            # week it is up to. Under week three of a finished year they
-            # would describe the end of it, which is the reason they were
-            # kept off every week view -- but that also kept them off the
-            # one place the league actually looks, the current season's
-            # current week. `remaining` is season-wide and the table here is
-            # everything played so far, which is exactly what the test wants.
-            seeds = ({} if finished or shown != (ahead[0] if ahead else None)
-                     else playoff_labels(standings, remaining))
+            # Seed marks on every week, read as of that week: who was in a
+            # playoff place on the results to then, with the games still to
+            # come counted from then as well.
+            #
+            # They used to appear only on the current week of a running
+            # season, because `remaining` is season-wide -- under week three
+            # it would have said nobody had anything left to play and
+            # presented the final six as settled. Derived per week instead,
+            # that objection goes: week three of 2022 reads as eleven games
+            # left and every mark provisional, which is what it was. The old
+            # rule also meant the labels vanished from the whole regular
+            # season the moment week fifteen became the current week, which
+            # is what sent me looking.
+            week_left = {t["team_id"]: scheduled.get(t["team_id"], 0)
+                                       - (t["wins"] + t["losses"]
+                                          + (t["ties"] or 0))
+                         for t in standings}
+            seeds = playoff_labels(standings, week_left)
         else:
             seeds = playoff_labels(standings, remaining)
 
