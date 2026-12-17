@@ -738,12 +738,11 @@ def _season_so_far(q, season, week, runs_now):
     # Who leads each weekly crest, and only where somebody does. Tallying
     # every manager who has taken one twice gave nineteen lines by week
     # fourteen, which is the table this whole approach exists to avoid.
-    # Put to the Sword and The Week's Banner go out every week by
-    # definition, so a four-way tie on two apiece is noise and is dropped;
-    # two names sharing a lead is still a story and is kept. Favoured by the
-    # Gods used to be the worst of these, going to half the league every
-    # year, and is not any more -- it wants a close game as well as a
-    # shortfall now and lands three to eight times a season.
+    # A lead shared by three or more is a table rather than a story, so it
+    # is dropped; two names sharing one is still a story and is kept. Which
+    # crest produces the wide ties moves as the rules do -- it was Favoured
+    # by the Gods until that wanted a close game as well as a shortfall --
+    # so the cut is on how many names, not on which crest.
     tallies = {}
     for r in q("""
         select o.username, cr.name, cr.sort_order, count(*) as n
@@ -1041,10 +1040,13 @@ def week_facts(q, season, week):
             standing[code] = (" -- %s's first since week %d of %d"
                               % (who, before[-1][1], before[-1][0]))
 
-    # Everything else gets how often it has gone out, because for those
-    # rarity is what separates a thing worth a sentence from a thing that
-    # happens every week. Spared by Inches once all year is a story; the
-    # fourteenth Put to the Sword is a Sunday.
+    # Everything outside EVERY_WEEK gets how often it has gone out, because
+    # for those rarity is what separates a thing worth a sentence from a thing
+    # that happens every week: Spared by Inches once all year is a story. The
+    # two above never get a count, and should not -- somebody scores most and
+    # somebody wins by most every week, so the tally is the week number wearing
+    # a crest's name, and an account told "the fourteenth Put to the Sword"
+    # would reasonably read it as a frequency worth remarking on.
     facts["crests_settled_this_week"] = [
         _crest_line(r, standing.get(r["code"]) or (" (%s this season)"
                     % ("the first time this crest has gone out"
@@ -1207,12 +1209,17 @@ Pick the two or three that mattered and say why, and let the rest be a clause
 where they belong.
 
 The crests a week settled are something to choose from, not a list to be
-cleared. Each says how often it has gone out this season, which is the whole
-reason for telling you. The first Spared by Inches of the year is worth a
-sentence. Put to the Sword goes out every single week by definition, so it
-is a clause at most unless the margin itself is the story. A crest nobody
-will remember by Tuesday does not need a sentence on Sunday, and one that
-has gone out twice all year has earned more than a clause.
+cleared. Most of them say how often they have gone out this season, and for
+those rarity is the signal: the first Spared by Inches of the year is worth a
+sentence, and a crest nobody will remember by Tuesday does not need one on
+Sunday.
+
+The Week's Banner and Put to the Sword are not like that. Somebody scores
+most and somebody wins by most every week, so how many times they have gone
+out says nothing -- it is the week number. They come with a run or a drought
+instead, which is the thing worth saying when there is one: three weeks
+running, or a first since 2024. Failing that the figure itself is the story,
+or there is no story and they go unmentioned.
 
 The second job is what it has done to the season. Who moved, who is running
 out of weeks, who is quietly fine. A league table is only interesting as a
