@@ -119,6 +119,44 @@
   {% endif %}
 
   {# ---- and what it decided ---- #}
+  {# ---- who has spoken ----
+     Counts and times, never choices. An admin chasing the last three needs
+     to know which three; which way any of them voted is theirs, and the
+     ballot only works because a manager can say the truth about a friend's
+     team name without it getting back to them. #}
+  {% if vote.poll and vote.roll %}
+  <section>
+    <h2>Who has voted</h2>
+    <p class="note">{{ vote.voters }} of {{ vote.seats }} have cast
+      something{% if vote.askable %}, out of {{ vote.askable }}
+      honour{{ "s" if vote.askable != 1 }} that can be voted on
+      yet{% endif %}. What they chose is not shown here.</p>
+    <table>
+      <thead>
+        <tr><th class="name">Manager</th><th>Voted</th>
+            <th class="name">Last said</th></tr>
+      </thead>
+      <tbody>
+        {% for r in vote.roll %}
+          <tr>
+            <td class="name">
+              <span class="avatar-line">
+                {{ avatar(r.owner_id, 24) }}
+                <a href="/team/{{ r.username|lower }}">{{ r.username }}</a>
+              </span>
+            </td>
+            <td>{{ r.cast }}{% if vote.askable %} of {{ vote.askable }}{% endif %}</td>
+            <td class="name">
+              {%- if r.last_at %}{{ r.last_at | league_hour }}
+              {%- else %}<span class="tm">nothing yet</span>{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  {% endif %}
+
   {% if vote.poll and vote.state == "sitting" %}
   <section>
     <form method="post" action="/admin/crests/poll">

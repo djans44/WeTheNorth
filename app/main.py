@@ -5233,6 +5233,31 @@ def admin_crests(request: Request, season: int = 0):
             """, (poll["poll_id"],))[0]["n"]
             if vote["state"] == "risen":
                 vote["result"] = poll_result(conn, poll)
+
+            # Who has spoken and who has not, so an admin chasing the last
+            # three knows which three. Only the count and the time: which
+            # way somebody voted is nobody's business but theirs, and the
+            # whole point of the ballot is that a manager can say the truth
+            # about a friend's team name.
+            #
+            # Out of the honours that can be voted on rather than out of
+            # four. Legend of the Choosing has no candidates until the
+            # final rosters are in, so until then a manager who has voted
+            # on everything there is would read as unfinished.
+            askable = sum(1 for code in honours.CODES if live.get(code))
+            vote["askable"] = askable
+            vote["roll"] = query(conn, """
+                select o.owner_id, o.username,
+                       count(v.vote_id) as cast,
+                       max(v.cast_at) as last_at
+                  from teams t
+                  join owners o on o.owner_id = t.owner_id
+                  left join crest_votes v
+                         on v.owner_id = o.owner_id and v.poll_id = %s
+                 where t.season_year = %s
+                 group by o.owner_id, o.username
+                 order by count(v.vote_id), o.username
+            """, (poll["poll_id"], season))
     return templates.TemplateResponse(
         request=request, name="admin_crests.html",
         context={"vote": vote, "years": years, "season": season,
