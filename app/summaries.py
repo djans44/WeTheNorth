@@ -712,6 +712,14 @@ def _runs(rows):
     return out
 
 
+def _and(names):
+    """A list as a reader would say it: "a, b and c"."""
+    names = list(names)
+    if len(names) <= 1:
+        return "".join(names)
+    return "%s and %s" % (", ".join(names[:-1]), names[-1])
+
+
 def _words(n):
     """Small numbers as words, because a fact that reads as a sentence is
     less likely to come back as a row."""
@@ -958,6 +966,74 @@ def week_facts(q, season, week):
                                  % (down[1], week, abs(down[0]))})
     facts["the_week_itself"] = tops
 
+    # What the week meant to the bracket, which the league table cannot say.
+    #
+    # Added after week 15 of 2026, whose account spent its third paragraph on
+    # a regular season that had finished a week earlier -- "nothing on the
+    # league roll shifted", which was true and empty. Nothing shifts it ever
+    # again; the table stopped deciding anything the moment the bracket was
+    # drawn. These facts are what replaced it.
+    #
+    # Who is left comes from the next round's fixtures rather than from
+    # working the bracket out here. They are drawn when the week is saved,
+    # before the account is queued, which is the reason that ordering was
+    # chosen -- and reading them means this says what the league will
+    # actually play rather than a second opinion about it.
+    ROUNDS = {"quarterfinal": ("the quarterfinals", "the semifinals"),
+              "semifinal": ("the semifinals", "the final"),
+              "championship": ("the final", None)}
+    TITLE_SIDE = ("quarterfinal", "semifinal", "championship")
+
+    bracket = []
+    this_round = q("""
+        select m.game_type, oa.username as a, ob.username as b,
+               m.team_a_points as pa, m.team_b_points as pb
+          from matchups m
+          join teams ta on ta.team_id = m.team_a_id
+          join owners oa on oa.owner_id = ta.owner_id
+          left join teams tb on tb.team_id = m.team_b_id
+          left join owners ob on ob.owner_id = tb.owner_id
+         where m.season_year = %(y)s and m.week = %(w)s
+           and m.game_type = any(%(kinds)s)
+         order by m.matchup_id
+    """, {"y": season, "w": week, "kinds": list(TITLE_SIDE)})
+
+    if this_round:
+        kind = this_round[0]["game_type"]
+        name, nxt = ROUNDS.get(kind, (kind.replace("_", " "), None))
+        bracket.append({"note": "week %d was %s" % (week, name)})
+        byes = [g["a"] for g in this_round if g["b"] is None]
+        if byes:
+            bracket.append({"note": "%s sat the round out on a bye"
+                                    % _and(byes)})
+        for g in this_round:
+            if g["b"] is None or g["pa"] is None or g["pb"] is None:
+                continue
+            won, lost = ((g["a"], g["b"]) if float(g["pa"]) > float(g["pb"])
+                         else (g["b"], g["a"]))
+            if nxt:
+                bracket.append({"note": "%s goes through to %s; %s is out of "
+                                        "the title" % (won, nxt, lost)})
+        alive = [r["who"] for r in q("""
+            select oa.username as who from matchups m
+              join teams ta on ta.team_id = m.team_a_id
+              join owners oa on oa.owner_id = ta.owner_id
+             where m.season_year = %(y)s and m.week = %(w)s
+               and m.game_type = any(%(kinds)s)
+            union
+            select ob.username from matchups m
+              join teams tb on tb.team_id = m.team_b_id
+              join owners ob on ob.owner_id = tb.owner_id
+             where m.season_year = %(y)s and m.week = %(w)s
+               and m.game_type = any(%(kinds)s)
+        """, {"y": season, "w": week + 1, "kinds": list(TITLE_SIDE)})]
+        if alive:
+            howmany = {2: "two", 3: "three", 4: "four",
+                       5: "five", 6: "six"}.get(len(alive), str(len(alive)))
+            bracket.append({"note": "the title is down to %s: %s"
+                                    % (howmany, _and(sorted(alive)))})
+    facts["the_bracket"] = bracket
+
     # Where it leaves everyone, and who moved. A table on its own is a table;
     # the movement is the story in it.
     now = _table_after(q, season, week)
@@ -980,9 +1056,20 @@ def week_facts(q, season, week):
                                          _ordinal(was), _ordinal(i))})
         facts["movement"] = moves
 
+    # Every game, not the regular season only. A run is a narrative fact and
+    # a reader counts what they watched: Carter went into week 15 on three
+    # and won his quarterfinal, and the account of that week called it his
+    # third because the win that made it four was filtered out.
+    #
+    # Deliberately not the same rule as the streak crests. The Unbroken and
+    # Winter Has Come are written as regular-season runs and stay that way --
+    # an award has to be defined, where this only has to be true.
+    #
+    # Byes take care of themselves: game_log joins the opponent, so a team
+    # sitting a round out has no row and its run neither grows nor breaks.
     facts["runs"] = _runs(q("""
         select username, result from game_log
-        where season_year = %(y)s and game_type = 'regular' and week <= %(w)s
+        where season_year = %(y)s and week <= %(w)s
         order by week
     """, {"y": season, "w": week}))
 
@@ -1195,9 +1282,27 @@ has already happened."""
 NO_AHEAD = """There is no week after this one to look ahead to, so end on
 where the season stands."""
 
+# The middle of the account, which is a different subject once the bracket
+# is drawn. Kept out of the template for the same reason as the pair above.
+#
+# Week 15 of 2026 is why there are two. Told the second job was the league
+# table, it wrote a paragraph of one that had finished the week before and
+# opened it "nothing on the league roll shifted" -- true, and true of every
+# week from here to the final.
+SECOND_TABLE = """The second job is what it has done to the season. Who
+moved, who is running out of weeks, who is quietly fine. A league table is
+only interesting as a story about people trying to get up it."""
+
+SECOND_BRACKET = """The second job is what it has done to the bracket: who
+went through, who is out, who is left, and what the week was worth to them.
+The regular season table is over and moves no more. It is background now --
+good for saying who somebody is, a seed they have outrun or a record that
+flattered them -- and it is not news. Nobody is climbing it."""
+
 
 def week_prompt(facts):
     ahead = facts.get("next_week")
+    knockout = bool(facts.get("the_bracket"))
     return """%s
 
 Write the league's account of week %s of %s: three paragraphs, or four if the
@@ -1221,9 +1326,7 @@ instead, which is the thing worth saying when there is one: three weeks
 running, or a first since 2024. Failing that the figure itself is the story,
 or there is no story and they go unmentioned.
 
-The second job is what it has done to the season. Who moved, who is running
-out of weeks, who is quietly fine. A league table is only interesting as a
-story about people trying to get up it.
+%s
 
 The season so far is background, not material. It is there so a score can be
 measured against the year rather than only against the afternoon, and so a
@@ -1235,6 +1338,7 @@ earns its place. Do not work through it.
 The facts:
 %s
 """ % (VOICE, facts["week"], facts["season"],
+       SECOND_BRACKET if knockout else SECOND_TABLE,
        AHEAD if ahead else NO_AHEAD,
        as_text(facts))
 
