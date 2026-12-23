@@ -1058,16 +1058,32 @@ def week_facts(q, season, week):
         order = {r["username"]: (i, r)
                  for i, r in enumerate(_table_after(q, season,
                                                     honours.REGULAR_WEEKS), 1)}
-        # The championship side only. Everybody plays in a playoff week, so
-        # taking all of them put the same twelve rows back under a new
-        # heading -- and the row that produced "Joey props up twelfth at
-        # 4-10" was a consolation team's, whose regular season is exactly
-        # the trivia being cut.
+        # Everyone playing, both sides of the draw. The consolation games
+        # are games and a tenth seed beating a seventh is a story wherever
+        # it happens.
+        #
+        # Where they finished and nothing else. Points for is what turned
+        # into "Tom's 1779 points from ninth stand fifty-three ahead of
+        # Tulio's 1726 in second" -- two numbers that decide nothing in a
+        # knockout, compared across teams who were never going to play each
+        # other. A seed says who was expected to win; a points total says
+        # only that somebody once added it up.
+        playing = [r["who"] for r in q("""
+            select oa.username as who from matchups m
+              join teams ta on ta.team_id = m.team_a_id
+              join owners oa on oa.owner_id = ta.owner_id
+             where m.season_year = %(y)s and m.week = %(w)s
+            union
+            select ob.username from matchups m
+              join teams tb on tb.team_id = m.team_b_id
+              join owners ob on ob.owner_id = tb.owner_id
+             where m.season_year = %(y)s and m.week = %(w)s
+        """, {"y": season, "w": week})]
         facts["where_they_finished"] = [
             {"note": "%s finished %s on the regular season, %d-%d"
                      % (who, _ordinal(order[who][0]),
                         order[who][1]["wins"], order[who][1]["losses"])}
-            for who in sorted(title_side, key=lambda n: order.get(n, (99,))[0])
+            for who in sorted(playing, key=lambda n: order.get(n, (99,))[0])
             if who in order]
     else:
         facts["table_now"] = [
@@ -1328,9 +1344,14 @@ only interesting as a story about people trying to get up it."""
 
 SECOND_BRACKET = """The second job is what it has done to the bracket: who
 went through, who is out, who is left, and what the week was worth to them.
-The regular season table is over and moves no more. It is background now --
-good for saying who somebody is, a seed they have outrun or a record that
-flattered them -- and it is not news. Nobody is climbing it."""
+Both sides of the draw -- the consolation games are games, and the people
+in them are playing for where they finish.
+
+Where each of them finished the regular season is given so that an upset
+can be seen as one. A sixth seed putting out a third is worth the sentence
+it takes to say so. Use it for that and leave it alone otherwise: the table
+is over, nobody is climbing it, and two managers' points totals compared
+across a bracket they will never meet in is not a fact about the week."""
 
 
 def week_prompt(facts):
