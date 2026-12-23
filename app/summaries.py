@@ -16,6 +16,7 @@ import time
 import urllib.error
 import urllib.request
 
+from app import honours
 from app import standings
 
 # The same logger main.py uses, so these land in Render's stream
@@ -998,6 +999,8 @@ def week_facts(q, season, week):
          order by m.matchup_id
     """, {"y": season, "w": week, "kinds": list(TITLE_SIDE)})
 
+    title_side = sorted({n for g in this_round
+                         for n in (g["a"], g["b"]) if n})
     if this_round:
         kind = this_round[0]["game_type"]
         name, nxt = ROUNDS.get(kind, (kind.replace("_", " "), None))
@@ -1036,25 +1039,55 @@ def week_facts(q, season, week):
 
     # Where it leaves everyone, and who moved. A table on its own is a table;
     # the movement is the story in it.
+    #
+    # Only while the table is still being played for. Once the bracket is
+    # drawn nobody moves and nothing in it is news, and handing over twelve
+    # rows anyway gets twelve rows written about: told the table was
+    # background, the second account of week 15 still found room for "Tom's
+    # 1779 points from ninth stand fifty-three ahead of Tulio's 1726 in
+    # second, and Joey props up twelfth at 4-10". Every word of that is true
+    # and none of it is about the week. A fact supplied is a fact used, so
+    # the fix is to stop supplying it.
+    #
+    # What survives is the seed, which is the one part of the table a
+    # knockout still turns on -- it says who was favoured and who has
+    # outrun where they finished. Only for the managers who played this
+    # week, so it reads as who they are rather than as a standing.
     now = _table_after(q, season, week)
-    facts["table_now"] = [
-        {"note": "%s %s, %d-%d, %d points for"
-                 % (_ordinal(i), r["username"], r["wins"], r["losses"],
-                    round(float(r["points_for"])))}
-        for i, r in enumerate(now, 1)]
+    if bracket:
+        order = {r["username"]: (i, r)
+                 for i, r in enumerate(_table_after(q, season,
+                                                    honours.REGULAR_WEEKS), 1)}
+        # The championship side only. Everybody plays in a playoff week, so
+        # taking all of them put the same twelve rows back under a new
+        # heading -- and the row that produced "Joey props up twelfth at
+        # 4-10" was a consolation team's, whose regular season is exactly
+        # the trivia being cut.
+        facts["where_they_finished"] = [
+            {"note": "%s finished %s on the regular season, %d-%d"
+                     % (who, _ordinal(order[who][0]),
+                        order[who][1]["wins"], order[who][1]["losses"])}
+            for who in sorted(title_side, key=lambda n: order.get(n, (99,))[0])
+            if who in order]
+    else:
+        facts["table_now"] = [
+            {"note": "%s %s, %d-%d, %d points for"
+                     % (_ordinal(i), r["username"], r["wins"], r["losses"],
+                        round(float(r["points_for"])))}
+            for i, r in enumerate(now, 1)]
 
-    if week > 1:
-        before = {r["username"]: i
-                  for i, r in enumerate(_table_after(q, season, week - 1), 1)}
-        moves = []
-        for i, r in enumerate(now, 1):
-            was = before.get(r["username"])
-            if was and was != i:
-                moves.append({"note": "%s %s from %s to %s"
-                                      % (r["username"],
-                                         "climbed" if i < was else "slipped",
-                                         _ordinal(was), _ordinal(i))})
-        facts["movement"] = moves
+        if week > 1:
+            before = {r["username"]: i
+                      for i, r in enumerate(_table_after(q, season, week - 1), 1)}
+            moves = []
+            for i, r in enumerate(now, 1):
+                was = before.get(r["username"])
+                if was and was != i:
+                    moves.append({"note": "%s %s from %s to %s"
+                                          % (r["username"],
+                                             "climbed" if i < was else "slipped",
+                                             _ordinal(was), _ordinal(i))})
+            facts["movement"] = moves
 
     # Every game, not the regular season only. A run is a narrative fact and
     # a reader counts what they watched: Carter went into week 15 on three
