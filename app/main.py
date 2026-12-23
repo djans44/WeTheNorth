@@ -8770,17 +8770,23 @@ def summary_exists(conn, season, week):
     """, (season, week)))
 
 
-def open_summary_job(conn, season, week, reset=False):
+def open_summary_job(conn, season, week, reset=False, rewrite=False):
     """Record that this week's account is wanted, and due now.
 
     `reset` is the admin pressing the button: it puts the job back to how it
     looked the moment the scores were saved, so a week that gave up at eleven
     last night gets the whole ladder again rather than one more go.
+
+    `rewrite` says an account is already there and another was asked for
+    anyway, which is the only thing that gets a claim past the guard
+    treating the week as finished. Never cleared here -- a job that is a
+    rewrite stays one until something is written. See migration 070.
     """
     with conn.cursor() as cur:
         cur.execute("""
-            insert into summary_jobs (season_year, kind, week, next_try_at)
-            values (%(season)s, 'week', %(week)s, now())
+            insert into summary_jobs (season_year, kind, week, next_try_at,
+                                      rewrite)
+            values (%(season)s, 'week', %(week)s, now(), %(rewrite)s)
             on conflict (season_year, kind, week) do update
                set next_try_at = case when %(reset)s then now()
                         else coalesce(summary_jobs.next_try_at, now()) end,
@@ -8788,8 +8794,10 @@ def open_summary_job(conn, season, week, reset=False):
                         else summary_jobs.attempts end,
                    last_error = case when %(reset)s then null
                         else summary_jobs.last_error end,
+                   rewrite    = summary_jobs.rewrite or %(rewrite)s,
                    done_at    = null
-        """, {"season": season, "week": week, "reset": reset})
+        """, {"season": season, "week": week, "reset": reset,
+              "rewrite": rewrite})
 
 
 def claim_summary_jobs(conn, season=None, week=None):
@@ -8820,9 +8828,10 @@ def claim_summary_jobs(conn, season=None, week=None):
                                       else %(later)s::timestamptz end
              where j.next_try_at is not null
                and j.next_try_at <= now()
-               and not exists (select 1 from summaries s
-                                where s.season_year = j.season_year
-                                  and s.kind = j.kind and s.week = j.week)
+               and (j.rewrite
+                    or not exists (select 1 from summaries s
+                                    where s.season_year = j.season_year
+                                      and s.kind = j.kind and s.week = j.week))
         """ + where + """
             returning j.season_year, j.week, j.attempts
         """, args)
@@ -8847,7 +8856,8 @@ def finish_summary_job(conn, season, week, error=None, again=True, at=None):
         if error is None:
             cur.execute("""
                 update summary_jobs
-                   set next_try_at = null, last_error = null, done_at = now()
+                   set next_try_at = null, last_error = null, done_at = now(),
+                       rewrite = false
                  where season_year = %s and kind = 'week' and week = %s
             """, (season, week))
         elif at is not None:
@@ -8942,13 +8952,17 @@ def note_failed_attempt(conn, season, week, err, attempt=None):
     week ends up in the state it would have been in had the clock made the
     call instead of a person.
     """
-    if summary_exists(conn, season, week):
-        # Something wrote one while this call was busy failing. There is
-        # nothing left to retry and the error is no longer about anything --
-        # but the call was still made and still cost, so it is still recorded.
-        end_attempt(conn, attempt, err)
-        return
-    open_summary_job(conn, season, week)
+    # An account already there is not a reason to stop. Somebody pressed the
+    # button on this week knowing what was on it, so the ladder carries on
+    # asking -- which is the whole point of having one. It used to return
+    # here instead, and week 15 of 2026 spent an evening with two recorded
+    # failures and next_try_at null.
+    #
+    # reset because a hand-made attempt is the admin asking for the whole
+    # ladder again rather than one more go, and rewrite so the claim is
+    # allowed past the guard that would otherwise call the week finished.
+    rewrite = summary_exists(conn, season, week)
+    open_summary_job(conn, season, week, reset=True, rewrite=rewrite)
     claim_summary_jobs(conn, season, week)
     end_attempt(conn, attempt, err)
     finish_summary_job(conn, season, week, error=str(err)[:300],
@@ -9039,8 +9053,11 @@ def queue_week_summary(season, week, force=False, source="scores"):
         corrected, and without this an afternoon of fixing a typo would
         write twelve accounts of the same six games.
 
-    `force` is the admin asking again: it skips the third guard and puts the
-    retry ladder back to the beginning.
+    `force` is the admin asking again: it skips the third guard, puts the
+    retry ladder back to the beginning, and marks the job a rewrite so the
+    claim allows it past the same guard. A rewrite replaces the draft and
+    leaves anything published alone, so the league cannot lose an account it
+    has already read.
     """
     if not summaries.available():
         return False
@@ -9069,7 +9086,13 @@ def queue_week_summary(season, week, force=False, source="scores"):
                 return False
             if not force and summary_exists(conn, season, week):
                 return False
-            open_summary_job(conn, season, week, reset=force)
+            # rewrite=force for the same reason the guard above is skipped:
+            # forcing is asking for another account on a week that has one.
+            # Without it the claim below refused every forced rewrite -- the
+            # guard it carries is the same one -- and the page said "already
+            # being written, give it a moment", which was neither true nor
+            # ever going to become true.
+            open_summary_job(conn, season, week, reset=force, rewrite=force)
             if not claim_summary_jobs(conn, season, week):
                 return False
         spawn_summary_write(season, week, source)

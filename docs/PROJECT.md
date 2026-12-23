@@ -267,7 +267,7 @@ prose will not read the same after the model changes and the table will
 outlive several of them.
 
 **`summary_jobs`** — one row per week's account that is wanted. `attempts`,
-`last_error`, `next_try_at`, `done_at`. Retries live here rather than in
+`last_error`, `next_try_at`, `done_at`, `rewrite`. Retries live here rather than in
 memory because a deploy restarts the process at any time -- and until
 December 2026 fifteen idle minutes did too, so a dict was forgotten on the
 first quiet quarter of an hour.
