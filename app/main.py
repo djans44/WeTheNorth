@@ -1626,7 +1626,11 @@ def season(request: Request, year: int, week: str | None = None):
             # week the page opens on turns on the difference.
             if g["points_a"] is not None:
                 weeks[-1]["played"] = True
-            else:
+            # A bye is not waited on: there is no result to come, and the
+            # team's own score is theirs to record or not. Requiring it here
+            # left a playoff week permanently unfinished and the page stuck
+            # on it. See week_is_complete, which had the same fault.
+            elif g["team_b"] is not None:
                 weeks[-1]["done"] = False
 
         # Rivalry week is the week where every game is a rival meeting, which
@@ -2988,9 +2992,12 @@ def _playoff_source(conn, season, week):
     if not games:
         return None, ("Week %d has no fixtures, so week %d cannot be drawn "
                       "from it." % (from_week, week))
+    # Contested games only. A bye needs no score to say who came through
+    # it, and demanding one would stop the next round being drawn over a
+    # number nothing reads.
     unscored = [g for g in games
-                if g["team_a_points"] is None
-                or (g["team_b_id"] is not None and g["team_b_points"] is None)]
+                if g["team_b_id"] is not None
+                and (g["team_a_points"] is None or g["team_b_points"] is None)]
     if unscored:
         return None, ("Week %d is not finished -- %d game%s still without a score."
                       % (from_week, len(unscored),
@@ -8248,12 +8255,22 @@ def write_one_summary(conn, season, kind, week=None):
 
 
 def week_is_complete(conn, season, week):
-    """Every game of a week has a score, byes excepted."""
+    """Every contested game of a week has both scores.
+
+    A bye is not a game and is not waited on. It used to be half excepted --
+    the missing opponent was allowed for, the team on bye was still required
+    to have a score -- so a playoff week saved with those left blank, which
+    is the right thing to leave blank, never counted as finished and the
+    account was never written. That is what happened to week 15 of 2026.
+
+    A team on bye does still score, and the league has recorded it every
+    season; it is simply not something the week waits for.
+    """
     rows = query(conn, """
-        select count(*) as games,
-               count(*) filter (where team_a_points is not null
-                                  and (team_b_id is null
-                                       or team_b_points is not null)) as scored
+        select count(*) filter (where team_b_id is not null) as games,
+               count(*) filter (where team_b_id is not null
+                                  and team_a_points is not null
+                                  and team_b_points is not null) as scored
         from matchups where season_year = %s and week = %s
     """, (season, week))
     return bool(rows and rows[0]["games"] and
