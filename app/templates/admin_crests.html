@@ -192,15 +192,14 @@
     </form>
   </section>
   {% endif %}
-  {# Every season, not just this one: four a year is a short enough
-     list to read whole, and last year's is how you remember what it
-     was called. Taking one back is here because this is where they
-     are, not because it is a thing to do lightly. #}
+  {# The season on screen, not every season. Taking one back is here
+     because this is where they are, not because it is a thing to do
+     lightly. #}
   <section>
-    <h2>What is held</h2>
+    <h2>What {{ season }} holds</h2>
     {% if not given %}
-      <p class="note">Nothing has been proclaimed yet. Four a year are
-        waiting on an assembly.</p>
+      <p class="note">Nothing proclaimed for {{ season }} yet. Four are
+        waiting on its assembly.</p>
     {% else %}
       <div class="catalogue">
         {% for g in given %}
@@ -209,7 +208,6 @@
             <div class="lines">
               <h3>{{ g.crest }}</h3>
               <p class="who">
-                <span class="lbl">{{ g.season_year }}</span>
                 <span class="avatar-line">
                   {{ avatar(g.owner_id, 30) }}
                   <a href="/team/{{ g.username|lower }}">{{ g.username }}</a>
@@ -217,9 +215,9 @@
               </p>
               {% if g.detail %}<p class="what">{{ g.detail }}</p>{% endif %}
               {% if g.by_whom %}<p class="tm">Given by {{ g.by_whom }}</p>{% endif %}
-              {# The grant's own year, not the year on screen: this list is
-                 every season, so taking back a 2024 honour while looking at
-                 2026 was reporting against the wrong one. #}
+              {# The grant's own year. The list is one season now, so this
+                 is the year on screen -- kept read off the row rather than
+                 the page so it stays right if the list ever widens again. #}
               <form method="post" action="/admin/crests/revoke">
                 <input type="hidden" name="owner_crest_id" value="{{ g.owner_crest_id }}">
                 <input type="hidden" name="season" value="{{ g.season_year }}">

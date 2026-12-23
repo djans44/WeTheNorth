@@ -5177,9 +5177,11 @@ def admin_crests(request: Request, season: int = 0):
             from crests where active and award_mode = 'manual'
             order by sort_order
         """)
-        # Every grant ever made, not just this season's: four a year is a
-        # short enough list to show whole, and seeing last year's is how you
-        # remember what you called it.
+        # This season's grants only. It used to be every season at once, on
+        # the reasoning that four a year is short enough to read whole --
+        # but the page is headed with a year and has a picker for changing
+        # it, so a 2024 honour sitting under "Assembly admin 2026" reads as
+        # something 2026 decided. The other years are a click away.
         given = query(conn, """
             select oc.owner_crest_id, oc.season_year, oc.detail,
                    c.name as crest, c.crest_id, c.code, c.category,
@@ -5189,9 +5191,9 @@ def admin_crests(request: Request, season: int = 0):
             join crests c on c.crest_id = oc.crest_id
             join owners o on o.owner_id = oc.owner_id
             left join owners b on b.owner_id = oc.awarded_by
-            where c.award_mode = 'manual'
-            order by oc.season_year desc, c.sort_order
-        """)
+            where c.award_mode = 'manual' and oc.season_year = %s
+            order by c.sort_order
+        """, (season,))
         poll = poll_for(conn, season)
         # What the league will be asked, rebuilt every time this is drawn.
         # Two of the four grow while the assembly sits, so this is the state
