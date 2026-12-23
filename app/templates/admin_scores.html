@@ -116,8 +116,16 @@
                 {% endfor %}
               </select>
             </td>
-            <td><input type="text" inputmode="decimal" name="r{{ i }}_pa" value="{{ r.pa if r.pa is not none else '' }}"></td>
-            <td><input type="text" inputmode="decimal" name="r{{ i }}_ja" value="{{ r.ja if r.ja is not none else '' }}"></td>
+            {# A row whose opponent is "bye" has nothing to enter. Shut here
+               as well as in the script so the state is right before the page
+               is interactive, and because a disabled box is not submitted --
+               which is how the blank becomes a null rather than a nought. #}
+            <td><input type="text" inputmode="decimal" name="r{{ i }}_pa"
+                       value="{{ r.pa if r.pa is not none else '' }}"
+                       {% if not r.team_b_id %}disabled{% endif %}></td>
+            <td><input type="text" inputmode="decimal" name="r{{ i }}_ja"
+                       value="{{ r.ja if r.ja is not none else '' }}"
+                       {% if not r.team_b_id %}disabled{% endif %}></td>
             <td>
               <select name="r{{ i }}_team_b">
                 <option value="">bye</option>
@@ -126,8 +134,12 @@
                 {% endfor %}
               </select>
             </td>
-            <td><input type="text" inputmode="decimal" name="r{{ i }}_pb" value="{{ r.pb if r.pb is not none else '' }}"></td>
-            <td><input type="text" inputmode="decimal" name="r{{ i }}_jb" value="{{ r.jb if r.jb is not none else '' }}"></td>
+            <td><input type="text" inputmode="decimal" name="r{{ i }}_pb"
+                       value="{{ r.pb if r.pb is not none else '' }}"
+                       {% if not r.team_b_id %}disabled{% endif %}></td>
+            <td><input type="text" inputmode="decimal" name="r{{ i }}_jb"
+                       value="{{ r.jb if r.jb is not none else '' }}"
+                       {% if not r.team_b_id %}disabled{% endif %}></td>
           </tr>
         {% endfor %}
         </tbody>
@@ -136,7 +148,9 @@
 
       <p class="note">
         Scores may be left blank to record a fixture before it is played.
-        Leave the opponent on &ldquo;bye&rdquo; for a team sitting the round out.
+        Leave the opponent on &ldquo;bye&rdquo; for a team sitting the round
+        out &mdash; a bye row takes no scores, and the week does not wait on
+        one to be counted as finished.
         Saving replaces every matchup in the week, so what is above is exactly
         what will be stored.
       </p>

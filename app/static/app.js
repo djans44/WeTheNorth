@@ -462,6 +462,36 @@
     }
   }
 
+  // ---- scores: a bye row has no numbers ----
+  // The opponent picker decides whether the row is a game. Switch it to
+  // "bye" and the four boxes shut and empty; pick a team and they open
+  // again. The template renders the same state, so this is only for the
+  // picker being changed after the page has loaded.
+  //
+  // Disabled rather than read-only on purpose: a disabled box is not
+  // submitted at all, so the column takes a null. Read-only would post
+  // whatever was sitting there, which is how a team on bye came to be
+  // recorded as having scored nought.
+  var entry = document.querySelector("table.entry");
+  if (entry) {
+    var byerow = function (sel) {
+      var row = sel.closest("tr");
+      if (!row) { return; }
+      var bye = sel.value === "";
+      var boxes = row.querySelectorAll('input[inputmode="decimal"]');
+      for (var i = 0; i < boxes.length; i++) {
+        boxes[i].disabled = bye;
+        if (bye) { boxes[i].value = ""; }
+      }
+    };
+    var picks = entry.querySelectorAll('select[name$="_team_b"]');
+    for (var p = 0; p < picks.length; p++) {
+      (function (sel) {
+        sel.addEventListener("change", function () { byerow(sel); });
+      })(picks[p]);
+    }
+  }
+
   // ---- a button that says it is working ----
   // Some posts take most of a minute -- writing a summary is a call out to a
   // model. The form posts normally and the answer is the next page, so there
